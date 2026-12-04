@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>1호선 열받음 지수 — 지하철 예상 연착 모니터링</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="line-badge" aria-label="1호선">1</span>
+        <div>
+          <h1>1호선 열받음 지수</h1>
+          <p class="subtitle">독산·가산디지털단지·구로·신도림 실시간 예상 연착 모니터</p>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <span id="mode-badge" class="pill pill-mode">MODE: MOCK</span>
+        <span id="updated-at" class="pill pill-time">갱신 대기중...</span>
+
+        <label class="select-wrap" for="poll-interval">
+          <span>자동갱신</span>
+          <select id="poll-interval">
+            <option value="0">수동</option>
+            <option value="10">10초</option>
+            <option value="30" selected>30초</option>
+            <option value="60">60초</option>
+          </select>
+        </label>
+
+        <button id="btn-collect" type="button" class="btn btn-primary">지금 수집</button>
+        <button id="btn-batch" type="button" class="btn btn-secondary">배치 집계</button>
+        <button id="btn-motion" type="button" class="btn btn-ghost">애니메이션 일시정지</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 1. Hero: Seoul Line 1 Comic Map -->
+    <section class="comic-card map-section" aria-labelledby="map-heading">
+      <div class="section-head">
+        <div>
+          <h2 id="map-heading">서울 서남권 1호선 실시간 열받음 지도</h2>
+          <p class="section-desc">연착이 길어질수록 승객 얼굴이 빨갛게 달아오릅니다. 역을 클릭해 상세 열차를 확인하세요.</p>
+        </div>
+        <div id="live-status-text" class="live-indicator" aria-live="polite">
+          <span class="live-dot"></span> 실시간 감시 중
+        </div>
+      </div>
+
+      <div class="map-stage">
+        <svg
+          id="seoul-comic-map"
+          viewBox="0 0 960 410"
+          role="img"
+          aria-label="서울 서남권 1호선 역별 연착 열받음 지도"
+        >
+          <defs>
+            <pattern id="comic-dots" width="12" height="12" patternUnits="userSpaceOnUse">
+              <circle cx="2" cy="2" r="1.1" fill="#cbd5e1" opacity="0.55" />
+            </pattern>
+            <linearGradient id="hangang-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#bae6fd" />
+              <stop offset="50%" stop-color="#7dd3fc" />
+              <stop offset="100%" stop-color="#bae6fd" />
+            </linearGradient>
+            <filter id="comic-shadow" x="-10%" y="-10%" width="125%" height="125%">
+              <feDropShadow dx="3" dy="3" stdDeviation="0" flood-color="#1e293b" flood-opacity="0.22" />
+            </filter>
+          </defs>
+
+          <!-- Background -->
+          <rect x="0" y="0" width="960" height="410" rx="18" fill="#fffdf7" />
+          <rect x="0" y="0" width="960" height="410" rx="18" fill="url(#comic-dots)" />
+
+          <!-- Stylized Seoul Southwest Landmarks -->
+          <path
+            d="M 460 0 C 560 48, 700 42, 960 12 L 960 68 C 720 96, 565 104, 430 42 Z"
+            fill="url(#hangang-grad)"
+            stroke="#38bdf8"
+            stroke-width="2"
+          />
+          <text x="775" y="47" class="map-water-label">한강 (Hangang)</text>
+
+          <!-- Anyangcheon stream -->
+          <path
+            d="M 520 56 C 480 155, 435 235, 360 410"
+            fill="none"
+            stroke="#93c5fd"
+            stroke-width="14"
+            stroke-linecap="round"
+            opacity="0.55"
+          />
+          <text x="415" y="388" class="map-stream-label">안양천</text>
+
+          <!-- District watermark labels -->
+          <text x="695" y="135" class="map-district">구로구 · 영등포구</text>
+          <text x="115" y="365" class="map-district">금천구 (독산 · 가산)</text>
+
+          <!-- Line 1 Track (Outer Ink + Inner Navy) -->
+          <path
+            d="M 885 110 C 825 130, 775 162, 705 188 C 610 222, 535 235, 455 262 C 365 292, 275 305, 165 322 L 55 342"
+            fill="none"
+            stroke="#1e293b"
+            stroke-width="18"
+            stroke-linecap="round"
+          />
+          <path
+            d="M 885 110 C 825 130, 775 162, 705 188 C 610 222, 535 235, 455 262 C 365 292, 275 305, 165 322 L 55 342"
+            fill="none"
+            stroke="#0052A4"
+            stroke-width="12"
+            stroke-linecap="round"
+          />
+          <path
+            d="M 885 110 C 825 130, 775 162, 705 188 C 610 222, 535 235, 455 262 C 365 292, 275 305, 165 322 L 55 342"
+            fill="none"
+            stroke="#dbeafe"
+            stroke-width="2"
+            stroke-dasharray="10 10"
+            stroke-linecap="round"
+            opacity="0.7"
+          />
+
+          <!-- Direction hints -->
+          <text x="800" y="96" class="map-dir-label">▲ 서울역·청량리 방면</text>
+          <text x="32" y="376" class="map-dir-label">▼ 수원·병점·천안 방면</text>
+
+          <!-- Dynamic station comic nodes injected by JS -->
+          <g id="map-stations-layer"></g>
+        </svg>
+      </div>
+
+      <div class="legend-bar" aria-label="예상 연착 상태 범례">
+        <span class="legend-item"><i class="dot green"></i>정상 (1분 미만)</span>
+        <span class="legend-item"><i class="dot yellow"></i>소폭 연착 (1~3분 미만)</span>
+        <span class="legend-item"><i class="dot orange"></i>연착 (3~5분 미만)</span>
+        <span class="legend-item"><i class="dot red"></i>심한 연착 (5분 이상)</span>
+        <span class="legend-item"><i class="dot gray"></i>확인 불가</span>
+      </div>
+    </section>
+
+    <!-- 2. Real-time Station Detail (Streaming) -->
+    <section class="comic-card" aria-labelledby="realtime-heading">
+      <div class="section-head wrap">
+        <div>
+          <h2 id="realtime-heading">
+            <span><span id="selected-station-title">독산</span>역 실시간 예상 연착 현황</span>
+            <span class="tag-stream">스트리밍</span>
+          </h2>
+          <p class="section-desc">예상 도착 시각 = 도착정보 생성 시각(recptnDt) + 남은 시간(barvlDt)</p>
+        </div>
+
+        <div class="filter-bar">
+          <div id="station-tabs" class="segmented" role="tablist" aria-label="대상 역 선택"></div>
+          <div id="direction-tabs" class="segmented" role="group" aria-label="운행 방향 필터">
+            <button type="button" class="seg-btn active" data-dir="ALL">전체</button>
+            <button type="button" class="seg-btn" data-dir="상행">상행</button>
+            <button type="button" class="seg-btn" data-dir="하행">하행</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <span class="kpi-label">추적 열차</span>
+          <strong id="kpi-total" class="kpi-value">-</strong>
+          <span id="kpi-unknown-sub" class="kpi-sub">유효 - / 확인불가 -</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">평균 예상 연착</span>
+          <strong id="kpi-avg" class="kpi-value">-</strong>
+          <span class="kpi-sub">유효 매칭 열차 기준</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">최대 예상 연착</span>
+          <strong id="kpi-max" class="kpi-value">-</strong>
+          <span class="kpi-sub">가장 많이 밀린 열차</span>
+        </div>
+        <div class="kpi-card kpi-mood" id="kpi-mood-card">
+          <span class="kpi-label">현재 역 승객 기분</span>
+          <strong id="kpi-mood-label" class="kpi-value">-</strong>
+          <span id="kpi-mood-bubble" class="kpi-sub">-</span>
+        </div>
+      </div>
+
+      <div tabindex="0" role="region" aria-labelledby="realtime-heading" class="table-wrapper">
+        <table class="delay-table">
+          <thead>
+            <tr>
+              <th>방향</th>
+              <th>열차번호</th>
+              <th>행선지</th>
+              <th>현재 상태</th>
+              <th>정규 도착</th>
+              <th>예상 도착</th>
+              <th>예상 연착</th>
+              <th>승객 기분</th>
+            </tr>
+          </thead>
+          <tbody id="realtime-tbody">
+            <tr>
+              <td colspan="8" class="empty-cell">데이터를 불러오는 중...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 3. Batch Statistics (Station Comparison) -->
+    <section class="comic-card" aria-labelledby="stats-heading">
+      <div class="section-head wrap">
+        <div>
+          <h2 id="stats-heading">
+            역별 누적 연착 통계
+            <span class="tag-batch">배치 집계</span>
+          </h2>
+          <p class="section-desc">동일 열차의 반복 관측은 최신 유효 값으로 대표하며, 매칭 실패·무효 건은 집계에서 제외합니다.</p>
+        </div>
+        <span id="batch-updated-at" class="pill pill-time">마지막 배치: -</span>
+      </div>
+
+      <div id="stats-grid" class="stats-grid"></div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>
+      본 서비스는 실시간 도착 예정 정보를 기반으로 계산한 <strong>'예상 연착'</strong>이며,
+      표시 기준은 서비스 자체 기준으로 공식 철도 운영 기준이 아닙니다.
+    </p>
+    <p class="footer-links">
+      <a href="/docs" target="_blank" rel="noopener">Swagger API 문서 (/docs)</a>
+      ·
+      <a href="/api/map" target="_blank" rel="noopener">Map JSON</a>
+      ·
+      <a href="/api/stats" target="_blank" rel="noopener">Stats JSON</a>
+    </p>
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

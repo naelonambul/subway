@@ -1,0 +1,247 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.batch_aggregator import STATS_SERVING_PATH, run_batch_aggregation
+from app.collector import REALTIME_SERVING_PATH, collect_once
+from app.config import BASE_DIR, DEFAULT_STATION, STATION_BY_NAME, TARGET_STATIONS, settings
+from app.delay_engine import classify_delay
+from app.mock_seoul import build_mock_seoul_arrival_response
+from app.schemas import (
+    BatchRunResponse,
+    CollectResponse,
+    HealthResponse,
+    MapOverviewResponse,
+    RealtimeArrivalItem,
+    RealtimeResponse,
+    RealtimeSummary,
+    StationInfo,
+    StationMapNode,
+    StationStatItem,
+    StationsResponse,
+    StatsResponse,
+)
+from app.storage import create_storage
+from app.timetable import TimetableStore, normalize_direction
+
+storage = create_storage()
+timetable = TimetableStore(storage)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    timetable.ensure_mock_timetable()
+    if storage.read_json(REALTIME_SERVING_PATH) is None:
+        await collect_once(storage, timetable)
+    if storage.read_json(STATS_SERVING_PATH) is None:
+        run_batch_aggregation(storage)
+    yield
+
+
+app = FastAPI(
+    title="지하철 연착 모니터링 서비스 API",
+    description=(
+        "1호선(독산·가산디지털단지·구로·신도림) 실시간 도착정보와 정규 시간표를 비교해 "
+        "예상 연착 시간 및 역별 통계를 제공하는 DB-less(HDFS/파일 기반) API"
+    ),
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+STATIC_DIR = BASE_DIR / "static"
+STATIC_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+SPEECH_BY_STATUS = {
+    "NORMAL": "오늘은 좀 순조롭네~",
+    "SLIGHT_DELAY": "어... 슬슬 늦는데?",
+    "DELAYED": "1호선 또 시작이네...",
+    "SEVERE_DELAY": "지각 확정!! 문 좀 열어!!",
+    "UNKNOWN": "열차 어디 갔어...?",
+}
+
+
+@app.get("/", include_in_schema=False)
+async def serve_dashboard() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/map", response_model=MapOverviewResponse, tags=["realtime"])
+async def get_map_overview() -> MapOverviewResponse:
+    snapshot = storage.read_json(REALTIME_SERVING_PATH)
+    if snapshot is None:
+        await collect_once(storage, timetable)
+        snapshot = storage.read_json(REALTIME_SERVING_PATH) or {}
+
+    stations_data: dict[str, list[dict[str, Any]]] = snapshot.get("stations", {})
+    nodes: list[StationMapNode] = []
+
+    for station in TARGET_STATIONS:
+        raw_items = stations_data.get(station.statn_nm, [])
+        items = [RealtimeArrivalItem(**row) for row in raw_items]
+        valid_secs = [
+            i.expected_delay_sec
+            for i in items
+            if i.status != "UNKNOWN" and i.expected_delay_sec is not None
+        ]
+        if valid_secs:
+            max_sec = max(valid_secs)
+            avg_min = round((sum(valid_secs) / len(valid_secs)) / 60.0, 1)
+            max_min = round(max_sec / 60.0, 1)
+            worst_status, worst_label, worst_color = classify_delay(max_sec)
+            anger_score = min(100, int(round((max_sec / 360.0) * 100)))
+        else:
+            avg_min = None
+            max_min = None
+            worst_status, worst_label, worst_color = "UNKNOWN", "확인 불가", "gray"
+            anger_score = 0
+
+        nodes.append(
+            StationMapNode(
+                statn_id=station.statn_id,
+                statn_nm=station.statn_nm,
+                is_primary=station.is_primary,
+                total_trains=len(items),
+                valid_trains=len(valid_secs),
+                avg_delay_min=avg_min,
+                max_delay_min=max_min,
+                worst_status=worst_status,
+                worst_status_label=worst_label,
+                worst_status_color=worst_color,
+                anger_score=anger_score,
+                speech_bubble=SPEECH_BY_STATUS[worst_status],
+            )
+        )
+
+    return MapOverviewResponse(
+        updated_at=snapshot.get("updated_at"),
+        data_source=snapshot.get("data_source", settings.DATA_SOURCE),
+        stations=nodes,
+    )
+
+
+@app.get("/api/health", response_model=HealthResponse, tags=["system"])
+async def health() -> HealthResponse:
+    rt = storage.read_json(REALTIME_SERVING_PATH) or {}
+    st = storage.read_json(STATS_SERVING_PATH) or {}
+    return HealthResponse(
+        status="ok",
+        data_source=settings.DATA_SOURCE,
+        storage_backend=settings.STORAGE_BACKEND,
+        last_collected_at=rt.get("updated_at"),
+        last_batch_at=st.get("generated_at"),
+        timetable_rows=timetable.row_count,
+    )
+
+
+@app.get("/api/stations", response_model=StationsResponse, tags=["stations"])
+async def get_stations() -> StationsResponse:
+    return StationsResponse(
+        default_station=DEFAULT_STATION,
+        stations=[
+            StationInfo(
+                statn_id=s.statn_id,
+                statn_nm=s.statn_nm,
+                subway_id=s.subway_id,
+                line_name=s.line_name,
+                is_primary=s.is_primary,
+            )
+            for s in TARGET_STATIONS
+        ],
+    )
+
+
+@app.get("/api/realtime", response_model=RealtimeResponse, tags=["realtime"])
+async def get_realtime(
+    station: str = Query(default=DEFAULT_STATION, description="조회할 역명 (예: 독산)"),
+    direction: str = Query(default="ALL", description="방향 필터: ALL | 상행 | 하행"),
+) -> RealtimeResponse:
+    if station not in STATION_BY_NAME:
+        raise HTTPException(
+            status_code=404,
+            detail=f"지원하지 않는 역입니다: {station}. 가능 역: {list(STATION_BY_NAME.keys())}",
+        )
+
+    snapshot = storage.read_json(REALTIME_SERVING_PATH)
+    if snapshot is None:
+        await collect_once(storage, timetable)
+        snapshot = storage.read_json(REALTIME_SERVING_PATH) or {}
+
+    raw_items: list[dict[str, Any]] = snapshot.get("stations", {}).get(station, [])
+    items = [RealtimeArrivalItem(**row) for row in raw_items]
+
+    if direction.upper() != "ALL":
+        norm_dir = normalize_direction(direction)
+        items = [i for i in items if i.updn_line == norm_dir]
+
+    valid_delays = [
+        i.expected_delay_min
+        for i in items
+        if i.status != "UNKNOWN" and i.expected_delay_min is not None
+    ]
+    summary = RealtimeSummary(
+        total_trains=len(items),
+        valid_trains=len(valid_delays),
+        unknown_trains=len(items) - len(valid_delays),
+        avg_delay_min=round(sum(valid_delays) / len(valid_delays), 1) if valid_delays else None,
+        max_delay_min=max(valid_delays) if valid_delays else None,
+    )
+
+    return RealtimeResponse(
+        station=station,
+        subway_id=STATION_BY_NAME[station].subway_id,
+        data_source=snapshot.get("data_source", settings.DATA_SOURCE),
+        updated_at=snapshot.get("updated_at"),
+        summary=summary,
+        items=items,
+    )
+
+
+@app.get("/api/stats", response_model=StatsResponse, tags=["stats"])
+async def get_stats(
+    station: str | None = Query(default=None, description="특정 역만 조회 (생략 시 전체)"),
+) -> StatsResponse:
+    if station is not None and station not in STATION_BY_NAME:
+        raise HTTPException(
+            status_code=404,
+            detail=f"지원하지 않는 역입니다: {station}. 가능 역: {list(STATION_BY_NAME.keys())}",
+        )
+
+    snapshot = storage.read_json(STATS_SERVING_PATH)
+    if snapshot is None:
+        run_batch_aggregation(storage)
+        snapshot = storage.read_json(STATS_SERVING_PATH) or {}
+
+    items = [StationStatItem(**row) for row in snapshot.get("items", [])]
+    if station is not None:
+        items = [i for i in items if i.statn_nm == station]
+
+    return StatsResponse(
+        generated_at=snapshot.get("generated_at"),
+        items=items,
+    )
+
+
+@app.post("/api/pipeline/collect", response_model=CollectResponse, tags=["pipeline"])
+async def trigger_collect() -> CollectResponse:
+    return await collect_once(storage, timetable)
+
+
+@app.post("/api/pipeline/batch", response_model=BatchRunResponse, tags=["pipeline"])
+async def trigger_batch() -> BatchRunResponse:
+    return run_batch_aggregation(storage)
+
+
+@app.get(
+    "/mock/realtimeStationArrival/{station_name}",
+    tags=["mock"],
+    summary="서울 열린데이터광장 실시간 도착 API 목 서버",
+)
+async def mock_seoul_realtime(station_name: str) -> dict[str, Any]:
+    return build_mock_seoul_arrival_response(station_name, timetable)
