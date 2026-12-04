@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from datetime import datetime
 from typing import Any
 from urllib.parse import quote
@@ -50,8 +51,9 @@ async def collect_once(
     3. Update serving/realtime_latest.json for immediate FastAPI serving
     """
     now = datetime.now(KST)
-    ts_slug = now.strftime("%Y%m%d_%H%M%S")
+    ts_slug = f"{now.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
     collected_at = now.isoformat()
+    effective_source = "live" if (settings.DATA_SOURCE == "live" and settings.SEOUL_API_KEY) else "mock"
 
     raw_by_station: dict[str, Any] = {}
     all_items: list[RealtimeArrivalItem] = []
@@ -76,7 +78,7 @@ async def collect_once(
         raw_rel_path,
         {
             "collected_at": collected_at,
-            "data_source": settings.DATA_SOURCE,
+            "data_source": effective_source,
             "stations": raw_by_station,
         },
     )
@@ -97,7 +99,7 @@ async def collect_once(
         REALTIME_SERVING_PATH,
         {
             "updated_at": collected_at,
-            "data_source": settings.DATA_SOURCE,
+            "data_source": effective_source,
             "stations": by_station,
         },
     )
@@ -107,7 +109,7 @@ async def collect_once(
 
     return CollectResponse(
         collected_at=collected_at,
-        data_source=settings.DATA_SOURCE,
+        data_source=effective_source,
         raw_path=raw_path,
         event_path=event_path,
         stations_collected=stations_collected,

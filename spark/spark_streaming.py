@@ -11,11 +11,20 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from pyspark.sql import DataFrame, SparkSession, functions as F
-from pyspark.sql.types import ArrayType, MapType, StringType, StructField, StructType
+from pyspark.sql.types import (
+    ArrayType,
+    DoubleType,
+    IntegerType,
+    MapType,
+    StringType,
+    StructField,
+    StructType,
+)
 
 HDFS_BASE = os.getenv("HDFS_BASE_URI", "hdfs://lake/subway")
 RAW_DIR = f"{HDFS_BASE}/raw/realtime"
@@ -25,6 +34,30 @@ SERVING_REALTIME = f"{HDFS_BASE}/serving/realtime_latest.json"
 CHECKPOINT_DIR = os.getenv("CHECKPOINT_DIR", "hdfs://lake/checkpoint/subway_streaming")
 
 KST = ZoneInfo("Asia/Seoul")
+
+CURATED_EVENT_SCHEMA = StructType(
+    [
+        StructField("statn_id", StringType(), True),
+        StructField("statn_nm", StringType(), True),
+        StructField("subway_id", StringType(), True),
+        StructField("btrain_no", StringType(), True),
+        StructField("updn_line", StringType(), True),
+        StructField("bstatn_nm", StringType(), True),
+        StructField("arvl_cd", StringType(), True),
+        StructField("arvl_msg", StringType(), True),
+        StructField("recptn_dt", StringType(), True),
+        StructField("service_date", StringType(), True),
+        StructField("barvl_dt", IntegerType(), True),
+        StructField("scheduled_arrival", StringType(), True),
+        StructField("expected_arrival", StringType(), True),
+        StructField("expected_delay_sec", IntegerType(), True),
+        StructField("expected_delay_min", DoubleType(), True),
+        StructField("status", StringType(), True),
+        StructField("status_label", StringType(), True),
+        StructField("status_color", StringType(), True),
+        StructField("unknown_reason", StringType(), True),
+    ]
+)
 
 ARRIVAL_ITEM_SCHEMA = StructType(
     [
@@ -55,16 +88,42 @@ RAW_FILE_SCHEMA = StructType(
 
 
 def write_hdfs_text(spark: SparkSession, uri: str, content: str) -> None:
-    """Write a single UTF-8 file to HDFS via Hadoop FileSystem API."""
+    """Atomically write a UTF-8 file to HDFS via temp path + rename."""
     jvm = spark._jvm
     conf = spark._jsc.hadoopConfiguration()
-    path = jvm.org.apache.hadoop.fs.Path(uri)
-    fs = path.getFileSystem(conf)
-    out = fs.create(path, True)
+    target_path = jvm.org.apache.hadoop.fs.Path(uri)
+    fs = target_path.getFileSystem(conf)
+    tmp_uri = f"{HDFS_BASE}/_staging/spark_{uuid.uuid4().hex}.tmp"
+    tmp_path = jvm.org.apache.hadoop.fs.Path(tmp_uri)
+    fs.mkdirs(tmp_path.getParent())
+    fs.mkdirs(target_path.getParent())
+    out = fs.create(tmp_path, True)
     try:
         out.write(bytearray(content.encode("utf-8")))
     finally:
         out.close()
+    if fs.exists(target_path):
+        fs.delete(target_path, False)
+    fs.rename(tmp_path, target_path)
+
+
+def get_service_date(dt: datetime) -> str:
+    return (dt - timedelta(hours=4)).strftime("%Y-%m-%d")
+
+
+def get_day_type(service_date_str: str) -> str:
+    wd = datetime.strptime(service_date_str, "%Y-%m-%d").weekday()
+    if wd == 5:
+        return "SAT"
+    if wd == 6:
+        return "SUN"
+    return "WEEKDAY"
+
+
+def resolve_scheduled_dt(service_date_str: str, scheduled_hms: str) -> datetime:
+    base = datetime.strptime(service_date_str, "%Y-%m-%d").replace(tzinfo=KST)
+    hh, mm, ss = (int(x) for x in scheduled_hms.split(":"))
+    return base + timedelta(hours=hh, minutes=mm, seconds=ss)
 
 
 def classify(delay_sec: int) -> tuple[str, str, str]:
@@ -85,12 +144,13 @@ def main() -> None:
     )
     spark.sparkContext.setLogLevel("WARN")
 
-    # Load static regular timetable into a lightweight lookup dict
+    # Load static regular timetable into a lightweight lookup dict keyed with day_type
     tt_rows = spark.read.option("header", "true").csv(REF_TIMETABLE).collect()
-    timetable_idx: dict[tuple[str, str, str, str], dict[str, str]] = {}
+    timetable_idx: dict[tuple[str, str, str, str, str], dict[str, str]] = {}
     for r in tt_rows:
         tno = "".join(ch for ch in (r["btrain_no"] or "") if ch.isdigit()).zfill(4)
-        timetable_idx[(r["subway_id"], r["statn_nm"], r["updn_line"], tno)] = {
+        day_type = (r["day_type"] or "WEEKDAY").strip().upper()
+        timetable_idx[(r["subway_id"], r["statn_nm"], r["updn_line"], tno, day_type)] = {
             "scheduled_arrival": r["scheduled_arrival"],
             "bstatn_nm": r["bstatn_nm"],
         }
@@ -143,7 +203,9 @@ def main() -> None:
             except ValueError:
                 recptn_dt = None
 
-            entry = timetable_idx.get((subway_id, statn_nm, updn, tno))
+            service_date = get_service_date(recptn_dt) if recptn_dt else get_service_date(now)
+            day_type = get_day_type(service_date)
+            entry = timetable_idx.get((subway_id, statn_nm, updn, tno, day_type))
             unknown_reason = None
             if recptn_dt is None:
                 unknown_reason = "INVALID_RECPTN_DT"
@@ -165,6 +227,7 @@ def main() -> None:
                     "arvl_cd": arvl_cd,
                     "arvl_msg": r["arvlMsg2"] or "",
                     "recptn_dt": recptn_dt.isoformat() if recptn_dt else recptn_raw,
+                    "service_date": service_date,
                     "barvl_dt": max(0, barvl_dt),
                     "scheduled_arrival": None,
                     "expected_arrival": None,
@@ -176,8 +239,7 @@ def main() -> None:
                     "unknown_reason": unknown_reason,
                 }
             else:
-                hh, mm, ss = (int(x) for x in entry["scheduled_arrival"].split(":"))
-                sched_dt = recptn_dt.replace(hour=hh % 24, minute=mm, second=ss, microsecond=0)
+                sched_dt = resolve_scheduled_dt(service_date, entry["scheduled_arrival"])
                 exp_dt = recptn_dt + timedelta(seconds=barvl_dt)
                 delay_sec = max(0, int(round((exp_dt - sched_dt).total_seconds())))
                 status, label, color = classify(delay_sec)
@@ -191,11 +253,12 @@ def main() -> None:
                     "arvl_cd": arvl_cd,
                     "arvl_msg": r["arvlMsg2"] or "",
                     "recptn_dt": recptn_dt.isoformat(),
+                    "service_date": service_date,
                     "barvl_dt": barvl_dt,
                     "scheduled_arrival": entry["scheduled_arrival"],
                     "expected_arrival": exp_dt.strftime("%H:%M:%S"),
                     "expected_delay_sec": delay_sec,
-                    "expected_delay_min": round(delay_sec / 60.0, 1),
+                    "expected_delay_min": float(round(delay_sec / 60.0, 1)),
                     "status": status,
                     "status_label": label,
                     "status_color": color,
@@ -205,9 +268,9 @@ def main() -> None:
             by_station.setdefault(statn_nm, []).append(ev)
             flat_events.append(ev)
 
-        # 1. Append curated events to HDFS Parquet for Spark Batch
+        # 1. Append curated events to HDFS Parquet with explicit schema (prevents CANNOT_DETERMINE_TYPE)
         if flat_events:
-            out_df = spark.createDataFrame(flat_events)
+            out_df = spark.createDataFrame(flat_events, schema=CURATED_EVENT_SCHEMA)
             out_df.write.mode("append").parquet(CURATED_PARQUET)
 
         # 2. Update serving snapshot for FastAPI UI

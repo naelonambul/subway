@@ -4,6 +4,8 @@
     direction: "ALL",
     pollSeconds: 30,
     timerId: null,
+    isPolling: false,
+    stationReqId: 0,
     mapData: null,
   };
 
@@ -265,20 +267,20 @@
     const layer = $("#map-trains-layer");
     if (!layer) return;
 
-    // Slight collision avoidance if two trains land near the same progress_index
+    // Bounded overlap avoidance using vertical stacking (never loops infinitely)
     const usedSlots = [];
     layer.innerHTML = trains
       .map((tr) => {
-        let prog = tr.progress_index;
-        while (usedSlots.some((p) => Math.abs(p - prog) < 0.28)) {
-          prog = Math.min(3.88, prog + 0.3);
-        }
-        usedSlots.push(prog);
+        const prog = tr.progress_index;
+        const isUp = tr.updn_line === "상행";
+        const overlapCount = usedSlots.filter(
+          (s) => s.isUp === isUp && Math.abs(s.prog - prog) < 0.35
+        ).length;
+        usedSlots.push({ prog, isUp });
 
         const pt = interpolateTrackPoint(prog);
-        const isUp = tr.updn_line === "상행";
-        // 상행(→ 서울역) rides slightly above track, 하행(← 수원) slightly below
-        const yOffset = isUp ? -16 : 16;
+        const stackStep = overlapCount * 24;
+        const yOffset = isUp ? -(16 + stackStep) : 16 + stackStep;
         const fill = COLOR_HEX[tr.status_color] || "#0052a4";
         const arrow = isUp ? "▶" : "◀";
         const delayTxt =
@@ -418,26 +420,40 @@
       .join("");
   }
 
+  async function fetchJson(url, options) {
+    const resp = await fetch(url, options);
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status} for ${url}`);
+    }
+    return resp.json();
+  }
+
   async function refreshAll() {
+    const reqId = ++state.stationReqId;
     const [mapResp, rtResp, statsResp] = await Promise.all([
-      fetch("/api/map").then((r) => r.json()),
-      fetch(
+      fetchJson("/api/map"),
+      fetchJson(
         `/api/realtime?station=${encodeURIComponent(state.selectedStation)}&direction=${encodeURIComponent(state.direction)}`
-      ).then((r) => r.json()),
-      fetch("/api/stats").then((r) => r.json()),
+      ),
+      fetchJson("/api/stats"),
     ]);
     renderComicMap(mapResp);
-    renderRealtime(rtResp);
+    if (reqId === state.stationReqId) {
+      renderRealtime(rtResp);
+    }
     renderStats(statsResp);
   }
 
   async function selectStation(stationName) {
     state.selectedStation = stationName;
+    const reqId = ++state.stationReqId;
     if (state.mapData) renderComicMap(state.mapData);
-    const rtResp = await fetch(
+    const rtResp = await fetchJson(
       `/api/realtime?station=${encodeURIComponent(state.selectedStation)}&direction=${encodeURIComponent(state.direction)}`
-    ).then((r) => r.json());
-    renderRealtime(rtResp);
+    );
+    if (reqId === state.stationReqId) {
+      renderRealtime(rtResp);
+    }
   }
 
   function resetPollTimer() {
@@ -445,11 +461,14 @@
     state.timerId = null;
     if (state.pollSeconds > 0) {
       state.timerId = setInterval(async () => {
+        if (state.isPolling) return;
+        state.isPolling = true;
         try {
-          await fetch("/api/pipeline/collect", { method: "POST" });
           await refreshAll();
         } catch (err) {
           console.error("Auto-poll failed:", err);
+        } finally {
+          state.isPolling = false;
         }
       }, state.pollSeconds * 1000);
     }

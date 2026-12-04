@@ -108,9 +108,10 @@ def evaluate_arrival_record(
     if barvl_dt < 0 or (barvl_dt == 0 and arvl_cd not in ("0", "1")):
         return make_unknown("INVALID_BARVL_DT", recptn_iso)
 
-    # Match timetable
+    # Match timetable using service_date (so 00:00~03:59 uses previous day's day_type)
     service_date = get_service_date(recptn_dt)
-    day_type = get_day_type(recptn_dt)
+    service_dt = datetime.strptime(service_date, "%Y-%m-%d").replace(tzinfo=KST)
+    day_type = get_day_type(service_dt)
     entry = timetable.lookup(
         subway_id=subway_id,
         statn_nm=statn_nm,

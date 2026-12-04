@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import uuid
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -49,7 +51,7 @@ class LocalStorageBackend(StorageBackend):
     def write_text(self, rel_path: str, content: str) -> str:
         target = self._resolve(rel_path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_suffix(target.suffix + ".tmp")
+        tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex[:8]}.tmp")
         tmp.write_text(content, encoding="utf-8")
         tmp.replace(target)
         return str(target)
@@ -91,10 +93,11 @@ class WebHDFSStorageBackend(StorageBackend):
         return f"{self.base_prefix}/{rel_path.lstrip('/')}"
 
     def _rewrite_redirect(self, location: str) -> str:
-        for src, dst in self.host_map.items():
-            if src in location:
-                return location.replace(src, dst, 1)
-        return location
+        parts = urlsplit(location)
+        mapped = self.host_map.get(parts.netloc)
+        if not mapped:
+            return location
+        return urlunsplit((parts.scheme, mapped, parts.path, parts.query, parts.fragment))
 
     def _request_namenode(
         self,
@@ -112,8 +115,8 @@ class WebHDFSStorageBackend(StorageBackend):
             url = f"{self.base_urls[idx]}{hdfs_path}"
             try:
                 resp = client.request(method, url, params=params)
-                # 403 StandbyException -> try next NameNode
-                if resp.status_code == 403 and "StandbyException" in resp.text:
+                # Retry next NameNode on StandbyException (403) or transient 503
+                if (resp.status_code == 403 and "StandbyException" in resp.text) or resp.status_code == 503:
                     continue
                 self._active_idx = idx
                 return resp
@@ -125,25 +128,63 @@ class WebHDFSStorageBackend(StorageBackend):
         raise RuntimeError("No active WebHDFS NameNode available")
 
     def write_text(self, rel_path: str, content: str) -> str:
+        """Atomically publish file to HDFS via _staging upload + RENAME."""
         hdfs_path = self._hdfs_path(rel_path)
-        params = {
-            "op": "CREATE",
-            "user.name": self.hdfs_user,
-            "overwrite": "true",
-            "createparent": "true",
-        }
+        parent_dir = "/" + "/".join(hdfs_path.strip("/").split("/")[:-1])
+        staging_path = f"{self.base_prefix}/_staging/{uuid.uuid4().hex}.tmp"
+
         with httpx.Client(timeout=15.0, follow_redirects=False) as client:
-            resp = self._request_namenode(client, "PUT", hdfs_path, params)
-            if resp.status_code == 307:
-                upload_url = self._rewrite_redirect(resp.headers["Location"])
-                put_resp = client.put(
-                    upload_url,
-                    content=content.encode("utf-8"),
-                    headers={"Content-Type": "application/octet-stream"},
+            # 1. Ensure destination parent directory exists
+            if parent_dir and parent_dir != "/":
+                mk = self._request_namenode(
+                    client,
+                    "PUT",
+                    parent_dir,
+                    {"op": "MKDIRS", "user.name": self.hdfs_user},
                 )
-                put_resp.raise_for_status()
-            elif resp.status_code not in (200, 201):
+                mk.raise_for_status()
+
+            # 2. Upload full payload to staging path (outside watched directories)
+            resp = self._request_namenode(
+                client,
+                "PUT",
+                staging_path,
+                {
+                    "op": "CREATE",
+                    "user.name": self.hdfs_user,
+                    "overwrite": "true",
+                    "createparent": "true",
+                },
+            )
+            if resp.status_code != 307:
                 resp.raise_for_status()
+                raise RuntimeError(f"Expected 307 redirect for WebHDFS CREATE, got {resp.status_code}")
+
+            upload_url = self._rewrite_redirect(resp.headers["Location"])
+            put_resp = client.put(
+                upload_url,
+                content=content.encode("utf-8"),
+                headers={"Content-Type": "application/octet-stream"},
+            )
+            put_resp.raise_for_status()
+
+            # 3. Remove existing target if overwriting, then atomic RENAME
+            self._request_namenode(
+                client,
+                "DELETE",
+                hdfs_path,
+                {"op": "DELETE", "user.name": self.hdfs_user, "recursive": "false"},
+            )
+            ren = self._request_namenode(
+                client,
+                "PUT",
+                staging_path,
+                {"op": "RENAME", "user.name": self.hdfs_user, "destination": hdfs_path},
+            )
+            ren.raise_for_status()
+            if not ren.json().get("boolean", False):
+                raise RuntimeError(f"WebHDFS RENAME failed: {staging_path} -> {hdfs_path}")
+
         return f"hdfs://lake{hdfs_path}"
 
     def read_text(self, rel_path: str) -> str | None:

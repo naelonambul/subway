@@ -37,7 +37,10 @@ timetable = TimetableStore(storage)
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    timetable.ensure_mock_timetable()
+    if settings.DATA_SOURCE == "mock":
+        timetable.ensure_mock_timetable()
+    else:
+        timetable.load()
     if storage.read_json(REALTIME_SERVING_PATH) is None:
         await collect_once(storage, timetable)
     if storage.read_json(STATS_SERVING_PATH) is None:
