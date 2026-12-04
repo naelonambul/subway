@@ -54,70 +54,40 @@
       <div class="map-stage">
         <svg
           id="seoul-comic-map"
-          viewBox="0 0 1060 420"
+          viewBox="0 0 1060 350"
           role="img"
-          aria-label="서울 서남권 1호선 독산 중심 5개 역 연착 열받음 지도"
+          aria-label="1호선 독산 중심 5개 역 연착 열받음 노선도"
         >
           <defs>
             <pattern id="comic-dots" width="12" height="12" patternUnits="userSpaceOnUse">
               <circle cx="2" cy="2" r="1.1" fill="#cbd5e1" opacity="0.55" />
             </pattern>
-            <linearGradient id="hangang-grad" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stop-color="#bae6fd" />
-              <stop offset="50%" stop-color="#7dd3fc" />
-              <stop offset="100%" stop-color="#bae6fd" />
-            </linearGradient>
             <filter id="comic-shadow" x="-10%" y="-10%" width="125%" height="125%">
               <feDropShadow dx="3" dy="3" stdDeviation="0" flood-color="#1e293b" flood-opacity="0.22" />
             </filter>
           </defs>
 
-          <!-- Background -->
-          <rect x="0" y="0" width="1060" height="420" rx="18" fill="#fffdf7" />
-          <rect x="0" y="0" width="1060" height="420" rx="18" fill="url(#comic-dots)" />
-
-          <!-- Stylized Hangang (north-east corner) -->
-          <path
-            d="M 600 0 C 700 42, 835 38, 1060 12 L 1060 62 C 845 88, 705 94, 575 38 Z"
-            fill="url(#hangang-grad)"
-            stroke="#38bdf8"
-            stroke-width="2"
-          />
-          <text x="895" y="42" class="map-water-label">한강 (Hangang)</text>
-
-          <!-- Anyangcheon stream running parallel to Line 1 -->
-          <path
-            d="M 635 50 C 575 155, 505 245, 430 420"
-            fill="none"
-            stroke="#93c5fd"
-            stroke-width="14"
-            stroke-linecap="round"
-            opacity="0.52"
-          />
-          <text x="382" y="404" class="map-stream-label">안양천</text>
-
-          <!-- District watermark labels -->
-          <text x="805" y="112" class="map-district">구로구</text>
-          <text x="480" y="400" class="map-district">금천구 (가산·독산·금천구청)</text>
-          <text x="22" y="404" class="map-district">안양시 (석수)</text>
+          <!-- Clean comic paper background -->
+          <rect x="0" y="0" width="1060" height="350" rx="18" fill="#fffdf7" />
+          <rect x="0" y="0" width="1060" height="350" rx="18" fill="url(#comic-dots)" />
 
           <!-- Line 1 Track passing through 석수 -> 금천구청 -> 독산(center) -> 가산디지털단지 -> 구로 -->
           <path
-            d="M 1015 158 C 910 184, 795 215, 690 236 C 585 256, 475 270, 365 288 C 255 305, 150 322, 42 338"
+            d="M 1015 148 C 885 168, 765 186, 650 200 C 530 214, 410 226, 290 238 C 195 248, 115 256, 42 264"
             fill="none"
             stroke="#1e293b"
             stroke-width="18"
             stroke-linecap="round"
           />
           <path
-            d="M 1015 158 C 910 184, 795 215, 690 236 C 585 256, 475 270, 365 288 C 255 305, 150 322, 42 338"
+            d="M 1015 148 C 885 168, 765 186, 650 200 C 530 214, 410 226, 290 238 C 195 248, 115 256, 42 264"
             fill="none"
             stroke="#0052A4"
             stroke-width="12"
             stroke-linecap="round"
           />
           <path
-            d="M 1015 158 C 910 184, 795 215, 690 236 C 585 256, 475 270, 365 288 C 255 305, 150 322, 42 338"
+            d="M 1015 148 C 885 168, 765 186, 650 200 C 530 214, 410 226, 290 238 C 195 248, 115 256, 42 264"
             fill="none"
             stroke="#dbeafe"
             stroke-width="2"
@@ -127,8 +97,8 @@
           />
 
           <!-- Direction hints -->
-          <text x="1040" y="185" text-anchor="end" class="map-dir-label">▲ 서울역 방면</text>
-          <text x="20" y="315" class="map-dir-label">▼ 수원 방면</text>
+          <text x="1040" y="176" text-anchor="end" class="map-dir-label">▲ 서울역 방면</text>
+          <text x="20" y="242" class="map-dir-label">▼ 수원 방면</text>
 
           <!-- Dynamic station comic nodes injected by JS -->
           <g id="map-stations-layer"></g>

@@ -7,14 +7,14 @@
     mapData: null,
   };
 
-  // Coordinates along the stylized Line 1 curve in viewBox 1060x420
+  // Coordinates along the stylized Line 1 curve in viewBox 1060x350
   // Center: 독산, 2 north (가산디지털단지, 구로), 2 south (금천구청, 석수)
   const STATION_COORDS = {
-    구로: { x: 920, y: 181 },
-    가산디지털단지: { x: 725, y: 229 },
-    독산: { x: 530, y: 263 },
-    금천구청: { x: 335, y: 292 },
-    석수: { x: 140, y: 323 },
+    구로: { x: 920, y: 162 },
+    가산디지털단지: { x: 725, y: 191 },
+    독산: { x: 530, y: 214 },
+    금천구청: { x: 335, y: 234 },
+    석수: { x: 140, y: 254 },
   };
 
   const MOOD_EMOJI = {
