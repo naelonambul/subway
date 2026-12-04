@@ -72,51 +72,102 @@ class LocalStorageBackend(StorageBackend):
 
 
 class WebHDFSStorageBackend(StorageBackend):
-    """Direct WebHDFS REST API storage (no bridge process required)."""
+    """Direct WebHDFS REST API storage with HA NameNode failover & DataNode redirect mapping."""
 
-    def __init__(self, base_url: str, hdfs_user: str, base_prefix: str = "/subway") -> None:
-        self.base_url = base_url.rstrip("/")
+    def __init__(
+        self,
+        base_urls: list[str],
+        hdfs_user: str,
+        base_prefix: str = "/subway",
+        host_map: dict[str, str] | None = None,
+    ) -> None:
+        self.base_urls = [u.rstrip("/") for u in base_urls]
         self.hdfs_user = hdfs_user
         self.base_prefix = "/" + base_prefix.strip("/")
+        self.host_map = host_map or {}
+        self._active_idx = 0
 
     def _hdfs_path(self, rel_path: str) -> str:
         return f"{self.base_prefix}/{rel_path.lstrip('/')}"
 
+    def _rewrite_redirect(self, location: str) -> str:
+        for src, dst in self.host_map.items():
+            if src in location:
+                return location.replace(src, dst, 1)
+        return location
+
+    def _request_namenode(
+        self,
+        client: httpx.Client,
+        method: str,
+        hdfs_path: str,
+        params: dict[str, str],
+    ) -> httpx.Response:
+        last_err: Exception | None = None
+        order = [
+            (self._active_idx + i) % len(self.base_urls)
+            for i in range(len(self.base_urls))
+        ]
+        for idx in order:
+            url = f"{self.base_urls[idx]}{hdfs_path}"
+            try:
+                resp = client.request(method, url, params=params)
+                # 403 StandbyException -> try next NameNode
+                if resp.status_code == 403 and "StandbyException" in resp.text:
+                    continue
+                self._active_idx = idx
+                return resp
+            except httpx.HTTPError as exc:
+                last_err = exc
+                continue
+        if last_err:
+            raise last_err
+        raise RuntimeError("No active WebHDFS NameNode available")
+
     def write_text(self, rel_path: str, content: str) -> str:
         hdfs_path = self._hdfs_path(rel_path)
-        create_url = f"{self.base_url}{hdfs_path}"
-        params = {"op": "CREATE", "user.name": self.hdfs_user, "overwrite": "true"}
-        with httpx.Client(timeout=10.0, follow_redirects=False) as client:
-            resp = client.put(create_url, params=params)
-            if resp.status_code not in (307, 201):
-                resp.raise_for_status()
+        params = {
+            "op": "CREATE",
+            "user.name": self.hdfs_user,
+            "overwrite": "true",
+            "createparent": "true",
+        }
+        with httpx.Client(timeout=15.0, follow_redirects=False) as client:
+            resp = self._request_namenode(client, "PUT", hdfs_path, params)
             if resp.status_code == 307:
-                upload_url = resp.headers["Location"]
+                upload_url = self._rewrite_redirect(resp.headers["Location"])
                 put_resp = client.put(
                     upload_url,
                     content=content.encode("utf-8"),
                     headers={"Content-Type": "application/octet-stream"},
                 )
                 put_resp.raise_for_status()
-        return f"hdfs://{hdfs_path}"
+            elif resp.status_code not in (200, 201):
+                resp.raise_for_status()
+        return f"hdfs://lake{hdfs_path}"
 
     def read_text(self, rel_path: str) -> str | None:
         hdfs_path = self._hdfs_path(rel_path)
-        open_url = f"{self.base_url}{hdfs_path}"
         params = {"op": "OPEN", "user.name": self.hdfs_user}
-        with httpx.Client(timeout=10.0, follow_redirects=True) as client:
-            resp = client.get(open_url, params=params)
+        with httpx.Client(timeout=15.0, follow_redirects=False) as client:
+            resp = self._request_namenode(client, "GET", hdfs_path, params)
             if resp.status_code == 404:
                 return None
+            if resp.status_code == 307:
+                data_url = self._rewrite_redirect(resp.headers["Location"])
+                data_resp = client.get(data_url)
+                if data_resp.status_code == 404:
+                    return None
+                data_resp.raise_for_status()
+                return data_resp.text
             resp.raise_for_status()
             return resp.text
 
     def list_files(self, rel_dir: str, suffix: str = "") -> list[str]:
         hdfs_dir = self._hdfs_path(rel_dir)
-        url = f"{self.base_url}{hdfs_dir}"
         params = {"op": "LISTSTATUS", "user.name": self.hdfs_user}
-        with httpx.Client(timeout=10.0) as client:
-            resp = client.get(url, params=params)
+        with httpx.Client(timeout=15.0, follow_redirects=False) as client:
+            resp = self._request_namenode(client, "GET", hdfs_dir, params)
             if resp.status_code == 404:
                 return []
             resp.raise_for_status()
@@ -134,9 +185,10 @@ class WebHDFSStorageBackend(StorageBackend):
 def create_storage() -> StorageBackend:
     if settings.STORAGE_BACKEND == "hdfs":
         return WebHDFSStorageBackend(
-            base_url=settings.WEBHDFS_URL,
+            base_urls=settings.WEBHDFS_URLS,
             hdfs_user=settings.HDFS_USER,
             base_prefix=settings.HDFS_BASE_PATH,
+            host_map=settings.WEBHDFS_HOST_MAP,
         )
     return LocalStorageBackend(
         root=settings.DATA_LAKE_ROOT,

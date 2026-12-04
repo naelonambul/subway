@@ -37,8 +37,26 @@ class Settings:
     STORAGE_BACKEND: str = os.getenv("STORAGE_BACKEND", "local").lower()  # "local" | "hdfs"
     DATA_LAKE_ROOT: Path = Path(os.getenv("DATA_LAKE_ROOT", str(BASE_DIR / "data_lake")))
     HDFS_BASE_PATH: str = os.getenv("HDFS_BASE_PATH", "/subway")
-    WEBHDFS_URL: str = os.getenv("WEBHDFS_URL", "http://localhost:9870/webhdfs/v1")
-    HDFS_USER: str = os.getenv("HDFS_USER", "hadoop")
+    # Comma-separated HA WebHDFS URLs (active/standby auto-failover)
+    WEBHDFS_URLS: list[str] = [
+        u.strip().rstrip("/")
+        for u in os.getenv(
+            "WEBHDFS_URLS",
+            os.getenv("WEBHDFS_URL", "http://127.0.0.1:19870/webhdfs/v1,http://127.0.0.1:19871/webhdfs/v1"),
+        ).split(",")
+        if u.strip()
+    ]
+    # Optional DataNode redirect host rewrite for tunneled WebHDFS
+    # e.g. "worker-01:9864=127.0.0.1:19864,worker-02:9864=127.0.0.1:19865"
+    WEBHDFS_HOST_MAP: dict[str, str] = dict(
+        pair.split("=", 1)
+        for pair in os.getenv(
+            "WEBHDFS_HOST_MAP",
+            "worker-01:9864=127.0.0.1:19864,worker-02:9864=127.0.0.1:19865,192.168.100.78:9864=127.0.0.1:19864,192.168.100.79:9864=127.0.0.1:19865",
+        ).split(",")
+        if "=" in pair
+    )
+    HDFS_USER: str = os.getenv("HDFS_USER", "root")
 
     SEOUL_API_KEY: str = os.getenv("SEOUL_API_KEY", "")
     SEOUL_API_BASE_URL: str = os.getenv(
