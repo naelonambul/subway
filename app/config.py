@@ -68,6 +68,8 @@ class Settings:
 
     # Freshness threshold for recptnDt (seconds; Korail Line 1 refreshes every 2~4 min)
     STALE_THRESHOLD_SEC: int = int(os.getenv("STALE_THRESHOLD_SEC", "360"))
+    # Server-side background collection interval in seconds (0 = disabled; 60s for demo, 480s for 24h quota safety)
+    AUTO_COLLECT_INTERVAL_SEC: int = int(os.getenv("AUTO_COLLECT_INTERVAL_SEC", "60"))
     # Service day boundary hour (04:00 KST)
     SERVICE_DAY_CUTOFF_HOUR: int = int(os.getenv("SERVICE_DAY_CUTOFF_HOUR", "4"))
 

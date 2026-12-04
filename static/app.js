@@ -420,8 +420,9 @@
       .join("");
   }
 
-  async function fetchJson(url, options) {
-    const resp = await fetch(url, options);
+  async function fetchJson(url, options = {}) {
+    const signal = options.signal || (AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined);
+    const resp = await fetch(url, { ...options, signal });
     if (!resp.ok) {
       throw new Error(`HTTP ${resp.status} for ${url}`);
     }
@@ -430,18 +431,22 @@
 
   async function refreshAll() {
     const reqId = ++state.stationReqId;
-    const [mapResp, rtResp, statsResp] = await Promise.all([
+    const [mapRes, rtRes, statsRes] = await Promise.allSettled([
       fetchJson("/api/map"),
       fetchJson(
         `/api/realtime?station=${encodeURIComponent(state.selectedStation)}&direction=${encodeURIComponent(state.direction)}`
       ),
       fetchJson("/api/stats"),
     ]);
-    renderComicMap(mapResp);
-    if (reqId === state.stationReqId) {
-      renderRealtime(rtResp);
+    if (mapRes.status === "fulfilled") {
+      renderComicMap(mapRes.value);
     }
-    renderStats(statsResp);
+    if (rtRes.status === "fulfilled" && reqId === state.stationReqId) {
+      renderRealtime(rtRes.value);
+    }
+    if (statsRes.status === "fulfilled") {
+      renderStats(statsRes.value);
+    }
   }
 
   async function selectStation(stationName) {
@@ -494,8 +499,10 @@
       const btn = e.currentTarget;
       btn.disabled = true;
       try {
-        await fetch("/api/pipeline/collect", { method: "POST" });
+        await fetchJson("/api/pipeline/collect", { method: "POST" });
         await refreshAll();
+      } catch (err) {
+        console.error("Manual collect failed:", err);
       } finally {
         btn.disabled = false;
       }
@@ -505,9 +512,11 @@
       const btn = e.currentTarget;
       btn.disabled = true;
       try {
-        await fetch("/api/pipeline/batch", { method: "POST" });
-        const statsResp = await fetch("/api/stats").then((r) => r.json());
+        await fetchJson("/api/pipeline/batch", { method: "POST" });
+        const statsResp = await fetchJson("/api/stats");
         renderStats(statsResp);
+      } catch (err) {
+        console.error("Manual batch failed:", err);
       } finally {
         btn.disabled = false;
       }
@@ -520,5 +529,5 @@
   }
 
   wireEvents();
-  refreshAll().then(resetPollTimer);
+  refreshAll().catch((err) => console.error("Initial load failed:", err)).finally(resetPollTimer);
 })();

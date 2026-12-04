@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,23 @@ from app.timetable import TimetableStore, normalize_direction
 
 storage = create_storage()
 timetable = TimetableStore(storage)
+collect_lock = asyncio.Lock()
+
+
+async def safe_collect_once() -> CollectResponse:
+    async with collect_lock:
+        return await collect_once(storage, timetable)
+
+
+async def _background_collector_loop() -> None:
+    interval = settings.AUTO_COLLECT_INTERVAL_SEC
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            await safe_collect_once()
+            run_batch_aggregation(storage)
+        except Exception as exc:
+            print(f"[auto-collector] error: {exc}", flush=True)
 
 
 @asynccontextmanager
@@ -45,10 +63,20 @@ async def lifespan(_: FastAPI):
         timetable.load()
     if not settings.SERVING_READ_ONLY:
         if storage.read_json(REALTIME_SERVING_PATH) is None:
-            await collect_once(storage, timetable)
+            await safe_collect_once()
         if storage.read_json(STATS_SERVING_PATH) is None:
             run_batch_aggregation(storage)
-    yield
+
+    bg_task: asyncio.Task | None = None
+    if not settings.SERVING_READ_ONLY and settings.AUTO_COLLECT_INTERVAL_SEC > 0:
+        bg_task = asyncio.create_task(_background_collector_loop())
+    try:
+        yield
+    finally:
+        if bg_task is not None:
+            bg_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await bg_task
 
 
 app = FastAPI(
@@ -311,7 +339,7 @@ async def get_stats(
 
 @app.post("/api/pipeline/collect", response_model=CollectResponse, tags=["pipeline"])
 async def trigger_collect() -> CollectResponse:
-    return await collect_once(storage, timetable)
+    return await safe_collect_once()
 
 
 @app.post("/api/pipeline/batch", response_model=BatchRunResponse, tags=["pipeline"])
