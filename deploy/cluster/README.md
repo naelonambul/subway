@@ -83,7 +83,15 @@ KRIC 표준데이터 XLSX가 있으면 기존 변환기를 쓸 수도 있습니�
 ```bash
 cd /home/lab/subway
 bash deploy/cluster/spark-submit.sh streaming   # 상시 실행
-bash deploy/cluster/spark-submit.sh batch       # 통계 집계 (cron 등으로 주기 실행)
+bash deploy/cluster/spark-submit.sh batch       # 통계 집계 1회
+```
+
+배치는 cron으로 10분마다 돌립니다. `run-batch.sh`는 이전 배치가 아직 실행 중이면 그 회차를 건너뛰고,
+마지막 실행 로그(`~/subway-spark/batch-last.log`)와 회차별 요약 한 줄(`~/subway-spark/batch-cron.log`)을 남깁니다.
+
+```bash
+crontab -l 2>/dev/null | cat - deploy/cluster/subway-batch.cron | crontab -
+tail ~/subway-spark/batch-cron.log
 ```
 
 소켓 프로듀서를 재시작하면 스트리밍의 소켓 연결이 끊겨 작업이 종료됩니다. 프로듀서를 재시작했다면 스트리밍도 다시 제출하세요.
