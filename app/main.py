@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
@@ -63,13 +65,29 @@ STATIC_DIR = BASE_DIR / "static"
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
-SPEECH_BY_STATUS = {
-    "NORMAL": "오늘은 좀 순조롭네~",
-    "SLIGHT_DELAY": "어... 슬슬 늦는데?",
+KST = ZoneInfo("Asia/Seoul")
+
+SPEECH_AM = {
+    "NORMAL": "오늘은 출근 순조롭네~",
+    "SLIGHT_DELAY": "어... 출근 슬슬 늦는데?",
     "DELAYED": "1호선 또 시작이네...",
     "SEVERE_DELAY": "지각 확정!! 문 좀 열어!!",
     "UNKNOWN": "열차 어디 갔어...?",
 }
+
+SPEECH_PM = {
+    "NORMAL": "칼퇴하고 바로 간다~",
+    "SLIGHT_DELAY": "어... 집 언제 가냐?",
+    "DELAYED": "퇴근길에 또 이러네...",
+    "SEVERE_DELAY": "집에 좀 가자!! 문 좀 열어!!",
+    "UNKNOWN": "열차 어디 갔어...?",
+}
+
+
+def get_speech_bubble(status: str, now: datetime | None = None) -> str:
+    now = now or datetime.now(KST)
+    table = SPEECH_AM if now.hour < 12 else SPEECH_PM
+    return table.get(status, table["UNKNOWN"])
 
 
 @app.get("/", include_in_schema=False)
@@ -123,7 +141,7 @@ async def get_map_overview() -> MapOverviewResponse:
                 worst_status_label=worst_label,
                 worst_status_color=worst_color,
                 anger_score=anger_score,
-                speech_bubble=SPEECH_BY_STATUS[worst_status],
+                speech_bubble=get_speech_bubble(worst_status),
             )
         )
 
