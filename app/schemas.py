@@ -122,7 +122,20 @@ class StationMapNode(BaseModel):
     speech_bubble: str
 
 
+class ActiveTrainTrack(BaseModel):
+    btrain_no: str
+    updn_line: str
+    bstatn_nm: str
+    next_station: str
+    barvl_dt: int
+    progress_index: float  # 0.0(석수) ~ 4.0(구로)
+    expected_delay_min: float | None = None
+    status: DelayStatus
+    status_color: DelayColor
+
+
 class MapOverviewResponse(BaseModel):
     updated_at: str | None = None
     data_source: str
     stations: list[StationMapNode]
+    active_trains: list[ActiveTrainTrack] = Field(default_factory=list)

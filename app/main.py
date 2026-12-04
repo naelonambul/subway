@@ -14,6 +14,7 @@ from app.config import BASE_DIR, DEFAULT_STATION, STATION_BY_NAME, TARGET_STATIO
 from app.delay_engine import classify_delay
 from app.mock_seoul import build_mock_seoul_arrival_response
 from app.schemas import (
+    ActiveTrainTrack,
     BatchRunResponse,
     CollectResponse,
     HealthResponse,
@@ -119,10 +120,59 @@ async def get_map_overview() -> MapOverviewResponse:
             )
         )
 
+    # Build real-time active train positions along the 5-station corridor
+    # Order south -> north: 석수(0) -> 금천구청(1) -> 독산(2) -> 가산디지털단지(3) -> 구로(4)
+    corridor_index = {
+        "석수": 0,
+        "금천구청": 1,
+        "독산": 2,
+        "가산디지털단지": 3,
+        "구로": 4,
+    }
+    best_obs_by_train: dict[tuple[str, str], RealtimeArrivalItem] = {}
+    for st_name, raw_list in stations_data.items():
+        if st_name not in corridor_index:
+            continue
+        for row in raw_list:
+            item = RealtimeArrivalItem(**row)
+            if item.status == "UNKNOWN" or item.barvl_dt < 15:
+                continue
+            key = (item.btrain_no, item.updn_line)
+            prev = best_obs_by_train.get(key)
+            # Prefer the next upcoming station ahead of the train (smallest barvl_dt > 30s)
+            if prev is None or (item.barvl_dt > 30 and (prev.barvl_dt <= 30 or item.barvl_dt < prev.barvl_dt)):
+                best_obs_by_train[key] = item
+
+    active_trains: list[ActiveTrainTrack] = []
+    for (_, _), obs in sorted(best_obs_by_train.items(), key=lambda kv: (kv[1].updn_line, kv[1].barvl_dt)):
+        st_idx = corridor_index[obs.statn_nm]
+        # Position train smoothly within the segment approaching its next station
+        hops_away = min(0.85, obs.barvl_dt / 240.0)
+        if obs.updn_line == "상행":
+            progress = st_idx - hops_away
+        else:
+            progress = st_idx + hops_away
+        progress = max(0.15, min(3.85, round(progress, 2)))
+
+        active_trains.append(
+            ActiveTrainTrack(
+                btrain_no=obs.btrain_no,
+                updn_line=obs.updn_line,
+                bstatn_nm=obs.bstatn_nm,
+                next_station=obs.statn_nm,
+                barvl_dt=obs.barvl_dt,
+                progress_index=progress,
+                expected_delay_min=obs.expected_delay_min,
+                status=obs.status,
+                status_color=obs.status_color,
+            )
+        )
+
     return MapOverviewResponse(
         updated_at=snapshot.get("updated_at"),
         data_source=snapshot.get("data_source", settings.DATA_SOURCE),
         stations=nodes,
+        active_trains=active_trains[:6],
     )
 
 

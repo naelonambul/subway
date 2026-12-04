@@ -106,7 +106,10 @@ def build_mock_seoul_arrival_response(
             sched_dt = now.replace(hour=hh % 24, minute=mm, second=ss, microsecond=0)
             jitter = random.randint(-15, 15)
             expected_dt = sched_dt + timedelta(seconds=base_delay + jitter)
-            remaining_sec = max(30, int((expected_dt - recptn_dt).total_seconds()))
+            remaining_sec = int((expected_dt - recptn_dt).total_seconds())
+            # Just like the real Seoul API, skip trains that already departed this station
+            if remaining_sec < 20:
+                continue
         else:
             remaining_sec = 240
 

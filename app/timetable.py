@@ -110,12 +110,13 @@ class TimetableStore:
         # cleanly at any hour of the day.
         mock_templates = [
             # (train_no, direction, destination, offset_min_from_now)
-            ("0412", "상행", "청량리", 5),
-            ("0414", "상행", "광운대", 9),
-            ("0416", "상행", "의정부", 14),
-            ("0411", "하행", "수원", 6),
-            ("0413", "하행", "병점", 10),
-            ("0415", "하행", "신창", 15),
+            # Staggered so trains are actively distributed across all 5 stations
+            ("0412", "상행", "청량리", -6),
+            ("0414", "상행", "광운대", -4),
+            ("0416", "상행", "의정부", -1),
+            ("0411", "하행", "수원", -6),
+            ("0413", "하행", "병점", -4),
+            ("0415", "하행", "신창", -1),
         ]
 
         station_offset = {

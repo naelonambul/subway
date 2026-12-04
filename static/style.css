@@ -342,6 +342,17 @@ body {
   fill: #1e293b;
 }
 
+.train-marker {
+  transition: transform 0.85s ease-in-out;
+  cursor: pointer;
+}
+
+.train-label {
+  font-size: 10px;
+  font-weight: 900;
+  fill: #ffffff;
+}
+
 /* Comic Motion (Compositor-friendly, opt-in with reduced-motion & pause toggle) */
 @keyframes shake-mild {
   0%, 100% { transform: translate(0, 0); }

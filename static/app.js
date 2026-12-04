@@ -239,6 +239,64 @@
     });
 
     renderStationTabs(mapResp.stations || []);
+    renderActiveTrains(mapResp.active_trains || []);
+  }
+
+  function interpolateTrackPoint(progressIndex) {
+    // 0: 석수 -> 1: 금천구청 -> 2: 독산 -> 3: 가산디지털단지 -> 4: 구로
+    const pts = [
+      STATION_COORDS["석수"],
+      STATION_COORDS["금천구청"],
+      STATION_COORDS["독산"],
+      STATION_COORDS["가산디지털단지"],
+      STATION_COORDS["구로"],
+    ];
+    const clamped = Math.max(0, Math.min(4, progressIndex));
+    const lo = Math.floor(clamped);
+    const hi = Math.min(4, lo + 1);
+    const t = clamped - lo;
+    return {
+      x: pts[lo].x + (pts[hi].x - pts[lo].x) * t,
+      y: pts[lo].y + (pts[hi].y - pts[lo].y) * t,
+    };
+  }
+
+  function renderActiveTrains(trains) {
+    const layer = $("#map-trains-layer");
+    if (!layer) return;
+
+    // Slight collision avoidance if two trains land near the same progress_index
+    const usedSlots = [];
+    layer.innerHTML = trains
+      .map((tr) => {
+        let prog = tr.progress_index;
+        while (usedSlots.some((p) => Math.abs(p - prog) < 0.28)) {
+          prog = Math.min(3.88, prog + 0.3);
+        }
+        usedSlots.push(prog);
+
+        const pt = interpolateTrackPoint(prog);
+        const isUp = tr.updn_line === "상행";
+        // 상행(→ 서울역) rides slightly above track, 하행(← 수원) slightly below
+        const yOffset = isUp ? -16 : 16;
+        const fill = COLOR_HEX[tr.status_color] || "#0052a4";
+        const arrow = isUp ? "▶" : "◀";
+        const delayTxt =
+          tr.expected_delay_min !== null && tr.expected_delay_min !== undefined
+            ? `${tr.expected_delay_min}분`
+            : "";
+        const tooltip = `#${tr.btrain_no} ${tr.bstatn_nm}행 (${tr.updn_line}) · ${tr.next_station}역 ${Math.round(tr.barvl_dt / 60)}분 전 · 예상연착 ${delayTxt}`;
+
+        return `
+          <g class="train-marker" transform="translate(${pt.x.toFixed(1)}, ${(pt.y + yOffset).toFixed(1)})">
+            <title>${escapeHtml(tooltip)}</title>
+            <rect x="-32" y="-11" width="64" height="22" rx="7" fill="${fill}" stroke="#1e293b" stroke-width="2"/>
+            <rect x="-28" y="-7" width="12" height="8" rx="2" fill="#e0f2fe" stroke="#1e293b" stroke-width="1"/>
+            <text x="5" y="3.5" text-anchor="middle" class="train-label">${arrow}#${escapeHtml(tr.btrain_no)}</text>
+          </g>
+        `;
+      })
+      .join("");
   }
 
   function renderStationTabs(stations) {
