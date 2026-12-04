@@ -36,7 +36,9 @@ class Settings:
     DATA_SOURCE: str = os.getenv("DATA_SOURCE", "mock").lower()  # "mock" | "live"
     STORAGE_BACKEND: str = os.getenv("STORAGE_BACKEND", "local").lower()  # "local" | "hdfs"
     DATA_LAKE_ROOT: Path = Path(os.getenv("DATA_LAKE_ROOT", str(BASE_DIR / "data_lake")))
+    HDFS_DEFAULT_FS: str = os.getenv("HDFS_DEFAULT_FS", "hdfs://lake").rstrip("/")
     HDFS_BASE_PATH: str = os.getenv("HDFS_BASE_PATH", "/subway")
+    SERVING_READ_ONLY: bool = os.getenv("SERVING_READ_ONLY", "false").lower() in ("1", "true", "yes")
     # Comma-separated HA WebHDFS URLs (active/standby auto-failover)
     WEBHDFS_URLS: list[str] = [
         u.strip().rstrip("/")

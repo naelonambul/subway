@@ -185,7 +185,7 @@ class WebHDFSStorageBackend(StorageBackend):
             if not ren.json().get("boolean", False):
                 raise RuntimeError(f"WebHDFS RENAME failed: {staging_path} -> {hdfs_path}")
 
-        return f"hdfs://lake{hdfs_path}"
+        return f"{settings.HDFS_DEFAULT_FS}{hdfs_path}"
 
     def read_text(self, rel_path: str) -> str | None:
         hdfs_path = self._hdfs_path(rel_path)

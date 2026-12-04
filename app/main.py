@@ -37,14 +37,15 @@ timetable = TimetableStore(storage)
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    if settings.DATA_SOURCE == "mock":
+    if settings.DATA_SOURCE == "mock" and not settings.SERVING_READ_ONLY:
         timetable.ensure_mock_timetable()
     else:
         timetable.load()
-    if storage.read_json(REALTIME_SERVING_PATH) is None:
-        await collect_once(storage, timetable)
-    if storage.read_json(STATS_SERVING_PATH) is None:
-        run_batch_aggregation(storage)
+    if not settings.SERVING_READ_ONLY:
+        if storage.read_json(REALTIME_SERVING_PATH) is None:
+            await collect_once(storage, timetable)
+        if storage.read_json(STATS_SERVING_PATH) is None:
+            run_batch_aggregation(storage)
     yield
 
 
@@ -80,8 +81,11 @@ async def serve_dashboard() -> FileResponse:
 async def get_map_overview() -> MapOverviewResponse:
     snapshot = storage.read_json(REALTIME_SERVING_PATH)
     if snapshot is None:
-        await collect_once(storage, timetable)
-        snapshot = storage.read_json(REALTIME_SERVING_PATH) or {}
+        if not settings.SERVING_READ_ONLY:
+            await collect_once(storage, timetable)
+            snapshot = storage.read_json(REALTIME_SERVING_PATH) or {}
+        else:
+            snapshot = {}
 
     stations_data: dict[str, list[dict[str, Any]]] = snapshot.get("stations", {})
     nodes: list[StationMapNode] = []
@@ -223,8 +227,11 @@ async def get_realtime(
 
     snapshot = storage.read_json(REALTIME_SERVING_PATH)
     if snapshot is None:
-        await collect_once(storage, timetable)
-        snapshot = storage.read_json(REALTIME_SERVING_PATH) or {}
+        if not settings.SERVING_READ_ONLY:
+            await collect_once(storage, timetable)
+            snapshot = storage.read_json(REALTIME_SERVING_PATH) or {}
+        else:
+            snapshot = {}
 
     raw_items: list[dict[str, Any]] = snapshot.get("stations", {}).get(station, [])
     items = [RealtimeArrivalItem(**row) for row in raw_items]
@@ -268,8 +275,11 @@ async def get_stats(
 
     snapshot = storage.read_json(STATS_SERVING_PATH)
     if snapshot is None:
-        run_batch_aggregation(storage)
-        snapshot = storage.read_json(STATS_SERVING_PATH) or {}
+        if not settings.SERVING_READ_ONLY:
+            run_batch_aggregation(storage)
+            snapshot = storage.read_json(STATS_SERVING_PATH) or {}
+        else:
+            snapshot = {}
 
     items = [StationStatItem(**row) for row in snapshot.get("items", [])]
     if station is not None:
