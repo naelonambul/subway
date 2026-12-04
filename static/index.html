@@ -13,7 +13,7 @@
         <span class="line-badge" aria-label="1호선">1</span>
         <div>
           <h1>1호선 열받음 지수</h1>
-          <p class="subtitle">독산·가산디지털단지·구로·신도림 실시간 예상 연착 모니터</p>
+          <p class="subtitle">구로·가산디지털단지·독산·금천구청·석수 (1호선) 실시간 예상 연착 모니터</p>
         </div>
       </div>
 
@@ -54,9 +54,9 @@
       <div class="map-stage">
         <svg
           id="seoul-comic-map"
-          viewBox="0 0 960 410"
+          viewBox="0 0 1060 420"
           role="img"
-          aria-label="서울 서남권 1호선 역별 연착 열받음 지도"
+          aria-label="서울 서남권 1호선 독산 중심 5개 역 연착 열받음 지도"
         >
           <defs>
             <pattern id="comic-dots" width="12" height="12" patternUnits="userSpaceOnUse">
@@ -73,50 +73,51 @@
           </defs>
 
           <!-- Background -->
-          <rect x="0" y="0" width="960" height="410" rx="18" fill="#fffdf7" />
-          <rect x="0" y="0" width="960" height="410" rx="18" fill="url(#comic-dots)" />
+          <rect x="0" y="0" width="1060" height="420" rx="18" fill="#fffdf7" />
+          <rect x="0" y="0" width="1060" height="420" rx="18" fill="url(#comic-dots)" />
 
-          <!-- Stylized Seoul Southwest Landmarks -->
+          <!-- Stylized Hangang (north-east corner) -->
           <path
-            d="M 460 0 C 560 48, 700 42, 960 12 L 960 68 C 720 96, 565 104, 430 42 Z"
+            d="M 600 0 C 700 42, 835 38, 1060 12 L 1060 62 C 845 88, 705 94, 575 38 Z"
             fill="url(#hangang-grad)"
             stroke="#38bdf8"
             stroke-width="2"
           />
-          <text x="775" y="47" class="map-water-label">한강 (Hangang)</text>
+          <text x="895" y="42" class="map-water-label">한강 (Hangang)</text>
 
-          <!-- Anyangcheon stream -->
+          <!-- Anyangcheon stream running parallel to Line 1 -->
           <path
-            d="M 520 56 C 480 155, 435 235, 360 410"
+            d="M 635 50 C 575 155, 505 245, 430 420"
             fill="none"
             stroke="#93c5fd"
             stroke-width="14"
             stroke-linecap="round"
-            opacity="0.55"
+            opacity="0.52"
           />
-          <text x="415" y="388" class="map-stream-label">안양천</text>
+          <text x="382" y="404" class="map-stream-label">안양천</text>
 
           <!-- District watermark labels -->
-          <text x="695" y="135" class="map-district">구로구 · 영등포구</text>
-          <text x="115" y="365" class="map-district">금천구 (독산 · 가산)</text>
+          <text x="805" y="112" class="map-district">구로구</text>
+          <text x="480" y="400" class="map-district">금천구 (가산·독산·금천구청)</text>
+          <text x="22" y="404" class="map-district">안양시 (석수)</text>
 
-          <!-- Line 1 Track (Outer Ink + Inner Navy) -->
+          <!-- Line 1 Track passing through 석수 -> 금천구청 -> 독산(center) -> 가산디지털단지 -> 구로 -->
           <path
-            d="M 885 110 C 825 130, 775 162, 705 188 C 610 222, 535 235, 455 262 C 365 292, 275 305, 165 322 L 55 342"
+            d="M 1015 158 C 910 184, 795 215, 690 236 C 585 256, 475 270, 365 288 C 255 305, 150 322, 42 338"
             fill="none"
             stroke="#1e293b"
             stroke-width="18"
             stroke-linecap="round"
           />
           <path
-            d="M 885 110 C 825 130, 775 162, 705 188 C 610 222, 535 235, 455 262 C 365 292, 275 305, 165 322 L 55 342"
+            d="M 1015 158 C 910 184, 795 215, 690 236 C 585 256, 475 270, 365 288 C 255 305, 150 322, 42 338"
             fill="none"
             stroke="#0052A4"
             stroke-width="12"
             stroke-linecap="round"
           />
           <path
-            d="M 885 110 C 825 130, 775 162, 705 188 C 610 222, 535 235, 455 262 C 365 292, 275 305, 165 322 L 55 342"
+            d="M 1015 158 C 910 184, 795 215, 690 236 C 585 256, 475 270, 365 288 C 255 305, 150 322, 42 338"
             fill="none"
             stroke="#dbeafe"
             stroke-width="2"
@@ -126,8 +127,8 @@
           />
 
           <!-- Direction hints -->
-          <text x="800" y="96" class="map-dir-label">▲ 서울역·청량리 방면</text>
-          <text x="32" y="376" class="map-dir-label">▼ 수원·병점·천안 방면</text>
+          <text x="1040" y="185" text-anchor="end" class="map-dir-label">▲ 서울역 방면</text>
+          <text x="20" y="315" class="map-dir-label">▼ 수원 방면</text>
 
           <!-- Dynamic station comic nodes injected by JS -->
           <g id="map-stations-layer"></g>

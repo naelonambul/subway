@@ -119,10 +119,11 @@ class TimetableStore:
         ]
 
         station_offset = {
-            "독산": 0,
-            "가산디지털단지": 2,
-            "구로": 4,
-            "신도림": 6,
+            "석수": 0,
+            "금천구청": 2,
+            "독산": 4,
+            "가산디지털단지": 6,
+            "구로": 8,
         }
 
         buf = io.StringIO()
@@ -140,9 +141,9 @@ class TimetableStore:
         )
 
         for station in TARGET_STATIONS:
-            st_off = station_offset.get(station.statn_nm, 0)
+            st_off = station_offset.get(station.statn_nm, 4)
             for train_no, updn, dest, base_off in mock_templates:
-                delta_min = base_off + (st_off if updn == "상행" else (6 - st_off))
+                delta_min = base_off + (st_off if updn == "상행" else (8 - st_off))
                 sched_dt = (now + timedelta(minutes=delta_min)).replace(second=0, microsecond=0)
                 writer.writerow(
                     [

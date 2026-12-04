@@ -7,12 +7,14 @@
     mapData: null,
   };
 
-  // Coordinates along the stylized Line 1 curve in viewBox 960x410
+  // Coordinates along the stylized Line 1 curve in viewBox 1060x420
+  // Center: 독산, 2 north (가산디지털단지, 구로), 2 south (금천구청, 석수)
   const STATION_COORDS = {
-    신도림: { x: 755, y: 168 },
-    구로: { x: 565, y: 228 },
-    가산디지털단지: { x: 375, y: 282 },
-    독산: { x: 185, y: 318 },
+    구로: { x: 920, y: 181 },
+    가산디지털단지: { x: 725, y: 229 },
+    독산: { x: 530, y: 263 },
+    금천구청: { x: 335, y: 292 },
+    석수: { x: 140, y: 323 },
   };
 
   const MOOD_EMOJI = {

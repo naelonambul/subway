@@ -21,10 +21,11 @@ class StationMeta:
 
 
 TARGET_STATIONS: tuple[StationMeta, ...] = (
-    StationMeta(statn_id="1001000143", statn_nm="독산", is_primary=True),
-    StationMeta(statn_id="1001000142", statn_nm="가산디지털단지"),
     StationMeta(statn_id="1001000141", statn_nm="구로"),
-    StationMeta(statn_id="1001000140", statn_nm="신도림"),
+    StationMeta(statn_id="1001000142", statn_nm="가산디지털단지"),
+    StationMeta(statn_id="1001000143", statn_nm="독산", is_primary=True),
+    StationMeta(statn_id="1001000144", statn_nm="금천구청"),
+    StationMeta(statn_id="1001000145", statn_nm="석수"),
 )
 
 STATION_BY_NAME: dict[str, StationMeta] = {s.statn_nm: s for s in TARGET_STATIONS}
