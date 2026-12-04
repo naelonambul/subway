@@ -35,13 +35,39 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now subway-producer subway-api
 ```
 
-정규 시간표를 HDFS에 올립니다(`ref/timetable.csv`). 코레일 공식 1호선 시간표 XLSX(평일·휴일, korail.com)로 만듭니다.
+정규 시간표를 HDFS `/subway/ref/timetable.csv`에 올립니다. 시간표가 없으면 모든 열차가 `NO_TIMETABLE_MATCH`(확인 불가)가 됩니다.
+
+### 저장소에 포함된 시간표 (`deploy/cluster/timetable-korail.csv`)
+
+| 항목 | 내용 |
+|---|---|
+| 출처 | 코레일 수도권 전철 1호선 시간표 XLSX (평일·휴일), korail.com |
+| 평일 원본 | <https://www.korail.com/file/cubedata/COMMON/jfile/202608/28/202608281a045c6bb40560.xlsx> |
+| 기준일 | 2026-08-28 게시본 (파일 제목 '조정안') |
+| 내용 | 구로·가산디지털단지·독산·금천구청·석수 5,618행 (WEEKDAY 1,968 / SAT·SUN 각 1,825) |
+
+원본 XLSX는 저장소에 넣지 않습니다. 코레일이 시간표를 개정하면 새 XLSX로 다시 변환해 이 CSV를 갱신하세요.
 실시간 `btrainNo`(예: `0670`)는 시간표 열차번호(`K670`, `S474`)의 숫자를 4자리로 맞춘 값과 같습니다.
+
+포함된 CSV를 그대로 올리기 (gw VM, Hadoop 클라이언트 사용):
+
+```bash
+cd /home/lab/subway
+/opt/hadoop-3.5.0/bin/hdfs dfs -mkdir -p /subway/ref
+/opt/hadoop-3.5.0/bin/hdfs dfs -put -f deploy/cluster/timetable-korail.csv /subway/ref/timetable.csv
+```
+
+새 XLSX로 변환해 바로 올리기 (service VM, `.env`의 WebHDFS 설정 사용):
 
 ```bash
 /opt/lab-runtime/venv/bin/dotenv -f .env run -- \
   /opt/lab-runtime/venv/bin/python scripts/convert_korail_timetable.py korail-weekday.xlsx korail-weekend.xlsx
+# 저장소의 CSV도 갱신
+/opt/lab-runtime/venv/bin/python scripts/convert_korail_timetable.py --csv-only \
+  deploy/cluster/timetable-korail.csv korail-weekday.xlsx korail-weekend.xlsx
 ```
+
+FastAPI는 시작할 때 시간표를 읽으므로 올린 뒤 `sudo systemctl restart subway-api`가 필요합니다.
 
 KRIC 표준데이터 XLSX가 있으면 기존 변환기를 쓸 수도 있습니다:
 

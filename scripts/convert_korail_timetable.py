@@ -133,7 +133,7 @@ def main(argv: list[str]) -> None:
     print(f"Converted {total} rows (skipped {duplicates} duplicate keys). By station: {counts}")
 
     if csv_only:
-        csv_only.write_text(csv_text, encoding="utf-8")
+        csv_only.write_text(csv_text, encoding="utf-8", newline="")  # keep LF on Windows too
         print(f"Wrote {csv_only}")
         return
 
