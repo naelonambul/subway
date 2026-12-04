@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+import re
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -41,6 +42,39 @@ def resolve_scheduled_dt(service_date_str: str, scheduled_hms: str) -> datetime:
     base = datetime.strptime(service_date_str, "%Y-%m-%d").replace(tzinfo=KST)
     hh, mm, ss = (int(x) for x in scheduled_hms.split(":"))
     return base + timedelta(hours=hh, minutes=mm, seconds=ss)
+
+
+def estimate_korail_barvl_dt(barvl_dt: int, arvl_cd: str, arvl_msg: str) -> int | None:
+    """
+    Korail Line 1 (e.g. 독산/구로/가산디지털단지) often returns barvlDt=0 with
+    station-hop messages like '[2]번째 전역 (석수)' or '전역 도착'.
+    Use explicit barvlDt when >0; otherwise estimate from arvlCd / arvlMsg2.
+    """
+    if barvl_dt > 0:
+        return barvl_dt
+    if barvl_dt < 0:
+        return None
+    # Explicit arrived / entering current station
+    if arvl_cd == "1":
+        return 0
+    if arvl_cd == "0":
+        return 30
+    # "[N]번째 전역" pattern (approx 120s per station on Line 1)
+    m = re.search(r"\[(\d+)\]\s*번째\s*전역", arvl_msg)
+    if m:
+        return int(m.group(1)) * 120
+    # "N분 후" pattern
+    m_min = re.search(r"(\d+)\s*분", arvl_msg)
+    if m_min:
+        return int(m_min.group(1)) * 60
+    # Previous station codes: 3=전역출발, 5=전역도착, 4=전역진입
+    if arvl_cd == "3" or "전역 출발" in arvl_msg:
+        return 60
+    if arvl_cd == "5" or "전역 도착" in arvl_msg:
+        return 90
+    if arvl_cd == "4" or "전역 진입" in arvl_msg:
+        return 120
+    return None
 
 
 def classify_delay(delay_sec: int) -> tuple[DelayStatus, str, DelayColor]:
@@ -104,8 +138,9 @@ def evaluate_arrival_record(
     if (now - recptn_dt).total_seconds() > settings.STALE_THRESHOLD_SEC:
         return make_unknown("STALE_DATA", recptn_iso)
 
-    # Check barvlDt validity: 0 is only valid when train is entering(0) or arrived(1)
-    if barvl_dt < 0 or (barvl_dt == 0 and arvl_cd not in ("0", "1")):
+    # Check barvlDt validity (with Korail Line 1 arvlMsg2/arvlCd fallback when barvlDt=0)
+    effective_barvl_dt = estimate_korail_barvl_dt(barvl_dt, arvl_cd, arvl_msg)
+    if effective_barvl_dt is None:
         return make_unknown("INVALID_BARVL_DT", recptn_iso)
 
     # Match timetable using service_date (so 00:00~03:59 uses previous day's day_type)
@@ -123,7 +158,7 @@ def evaluate_arrival_record(
         return make_unknown("NO_TIMETABLE_MATCH", recptn_iso)
 
     scheduled_dt = resolve_scheduled_dt(service_date, entry.scheduled_arrival)
-    expected_dt = recptn_dt + timedelta(seconds=barvl_dt)
+    expected_dt = recptn_dt + timedelta(seconds=effective_barvl_dt)
 
     raw_delay_sec = int(round((expected_dt - scheduled_dt).total_seconds()))
     delay_sec = max(0, raw_delay_sec)
@@ -140,7 +175,7 @@ def evaluate_arrival_record(
         arvl_cd=arvl_cd,
         arvl_msg=arvl_msg,
         recptn_dt=recptn_iso,
-        barvl_dt=barvl_dt,
+        barvl_dt=effective_barvl_dt,
         scheduled_arrival=entry.scheduled_arrival,
         expected_arrival=expected_dt.strftime("%H:%M:%S"),
         expected_delay_sec=delay_sec,

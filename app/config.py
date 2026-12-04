@@ -66,8 +66,8 @@ class Settings:
         "http://swopenAPI.seoul.go.kr/api/subway",
     )
 
-    # Freshness threshold for recptnDt (seconds)
-    STALE_THRESHOLD_SEC: int = int(os.getenv("STALE_THRESHOLD_SEC", "180"))
+    # Freshness threshold for recptnDt (seconds; Korail Line 1 refreshes every 2~4 min)
+    STALE_THRESHOLD_SEC: int = int(os.getenv("STALE_THRESHOLD_SEC", "360"))
     # Service day boundary hour (04:00 KST)
     SERVICE_DAY_CUTOFF_HOUR: int = int(os.getenv("SERVICE_DAY_CUTOFF_HOUR", "4"))
 
