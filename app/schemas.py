@@ -33,6 +33,7 @@ class HealthResponse(BaseModel):
     last_collected_at: str | None = None
     last_batch_at: str | None = None
     timetable_rows: int = 0
+    serving_read_only: bool = False
 
 
 class RealtimeArrivalItem(BaseModel):

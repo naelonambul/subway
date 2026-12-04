@@ -325,7 +325,8 @@
     $("#updated-at").textContent = `갱신: ${formatTime(rt.updated_at)}`;
 
     const modeEl = $("#mode-badge");
-    const isLive = (rt.data_source || "").toLowerCase() === "live";
+    // Spark writes "live (spark-socket)"; FastAPI writes "live"
+    const isLive = (rt.data_source || "").toLowerCase().startsWith("live");
     modeEl.textContent = isLive ? "MODE: LIVE API" : "MODE: MOCK";
     modeEl.classList.toggle("live", isLive);
 
@@ -504,7 +505,7 @@
       } catch (err) {
         console.error("Manual collect failed:", err);
       } finally {
-        btn.disabled = false;
+        btn.disabled = btn.dataset.readOnly === "true";
       }
     });
 
@@ -518,7 +519,7 @@
       } catch (err) {
         console.error("Manual batch failed:", err);
       } finally {
-        btn.disabled = false;
+        btn.disabled = btn.dataset.readOnly === "true";
       }
     });
 
@@ -528,6 +529,23 @@
     });
   }
 
+  // SERVING_READ_ONLY (클러스터 모드): 수집·집계는 Spark가 담당하므로 수동 버튼을 잠근다
+  async function applyServingMode() {
+    try {
+      const health = await fetchJson("/api/health");
+      if (!health.serving_read_only) return;
+      for (const id of ["#btn-collect", "#btn-batch"]) {
+        const btn = $(id);
+        btn.disabled = true;
+        btn.dataset.readOnly = "true";
+        btn.title = "클러스터 모드: Spark 스트리밍/배치가 자동으로 수집·집계합니다";
+      }
+    } catch (err) {
+      console.error("Health check failed:", err);
+    }
+  }
+
   wireEvents();
+  applyServingMode();
   refreshAll().catch((err) => console.error("Initial load failed:", err)).finally(resetPollTimer);
 })();

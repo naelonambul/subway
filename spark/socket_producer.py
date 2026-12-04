@@ -14,7 +14,6 @@ import os
 import random
 import socket
 import threading
-import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
@@ -76,6 +75,9 @@ MOCK_SCENARIOS = {
 
 clients: list[socket.socket] = []
 clients_lock = threading.Lock()
+# Set when a Spark client connects so the main loop polls right away instead of
+# waiting out a long POLL_INTERVAL (e.g. 480s) after a (re)submission.
+client_connected = threading.Event()
 
 
 def fetch_live_station(station_name: str) -> list[dict]:
@@ -83,6 +85,14 @@ def fetch_live_station(station_name: str) -> list[dict]:
     url = f"{SEOUL_API_BASE}/{SEOUL_API_KEY}/json/realtimeStationArrival/0/20/{encoded}"
     with urllib.request.urlopen(url, timeout=8) as resp:
         data = json.loads(resp.read().decode("utf-8"))
+    # Errors come back as HTTP 200 with a code instead of realtimeArrivalList,
+    # e.g. {"code": "ERROR-337", ...} when the 1000 calls/day quota is used up.
+    err = data.get("errorMessage") or data
+    code = str(err.get("code") or "")
+    if code == "INFO-200":  # no arrivals right now (e.g. late night) — not an error
+        return []
+    if "realtimeArrivalList" not in data and code and code != "INFO-000":
+        raise RuntimeError(f"Seoul API {code} ({station_name}): {err.get('message', '').strip()}")
     return [r for r in (data.get("realtimeArrivalList") or []) if str(r.get("subwayId")) == "1001"]
 
 
@@ -126,6 +136,7 @@ def accept_loop(server_sock: socket.socket) -> None:
         print(f"[socket-producer] Spark client connected: {addr}", flush=True)
         with clients_lock:
             clients.append(conn)
+        client_connected.set()
 
 
 def broadcast_lines(records: list[dict]) -> None:
@@ -175,7 +186,8 @@ def main() -> None:
                 broadcast_lines(batch)
             except Exception as exc:
                 print(f"[socket-producer] Error: {exc}", flush=True)
-        time.sleep(POLL_INTERVAL)
+        client_connected.wait(POLL_INTERVAL)
+        client_connected.clear()
 
 
 if __name__ == "__main__":
