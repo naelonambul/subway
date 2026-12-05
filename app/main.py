@@ -334,6 +334,7 @@ async def get_stats(
 
     return StatsResponse(
         generated_at=snapshot.get("generated_at"),
+        service_date=snapshot.get("service_date"),
         items=items,
     )
 

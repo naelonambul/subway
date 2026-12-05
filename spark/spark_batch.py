@@ -1,9 +1,9 @@
 """
 Spark Batch aggregation job for Seoul Subway Line 1 station delay statistics.
 
-Reads accumulated curated events from HDFS, deduplicates repeated observations of the
-same train by keeping the latest valid observation, excludes unmatched/invalid records,
-and writes `hdfs://lake/subway/serving/stats_latest.json` for FastAPI UI.
+Reads curated events from HDFS for the current service day only (rolls over at 04:00 KST),
+deduplicates repeated observations of the same train by keeping the latest valid
+observation, excludes unmatched/invalid records, and writes `hdfs://lake/subway/serving/stats_latest.json` for FastAPI UI.
 
 Run on gw-01 (192.168.100.71):
   spark-submit --master yarn --deploy-mode client spark/spark_batch.py
@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from pyspark.sql import SparkSession, Window, functions as F
@@ -25,6 +25,7 @@ SERVING_STATS = f"{HDFS_BASE}/serving/stats_latest.json"
 
 TARGET_STATIONS = ["구로", "가산디지털단지", "독산", "금천구청", "석수"]
 KST = ZoneInfo("Asia/Seoul")
+SERVICE_DAY_CUTOFF_HOUR = int(os.getenv("SERVICE_DAY_CUTOFF_HOUR", "4"))
 
 
 def write_hdfs_text(spark: SparkSession, uri: str, content: str) -> None:
@@ -66,6 +67,12 @@ def main() -> None:
     else:
         df = spark.read.json(f"{CURATED_JSONL}/*.jsonl")
 
+    # 당일(운행일) 데이터만 집계한다. 운행일은 04:00 KST에 바뀐다.
+    today = (datetime.now(KST) - timedelta(hours=SERVICE_DAY_CUTOFF_HOUR)).strftime("%Y-%m-%d")
+    if "service_date" not in df.columns:
+        df = df.withColumn("service_date", F.substring(F.col("recptn_dt"), 1, 10))
+    df = df.filter(F.col("service_date") == today)
+
     excluded_rows = (
         df.filter((F.col("status") == "UNKNOWN") | F.col("expected_delay_sec").isNull())
         .groupBy("statn_nm")
@@ -74,10 +81,7 @@ def main() -> None:
     )
     excluded_map = {r["statn_nm"]: int(r["count"]) for r in excluded_rows}
 
-    valid_df = (
-        df.filter((F.col("status") != "UNKNOWN") & F.col("expected_delay_sec").isNotNull())
-        .withColumn("service_date", F.substring(F.col("recptn_dt"), 1, 10))
-    )
+    valid_df = df.filter((F.col("status") != "UNKNOWN") & F.col("expected_delay_sec").isNotNull())
 
     win = Window.partitionBy("service_date", "statn_nm", "updn_line", "btrain_no").orderBy(
         F.col("recptn_dt").desc()
@@ -114,6 +118,7 @@ def main() -> None:
 
     payload = {
         "generated_at": datetime.now(KST).isoformat(),
+        "service_date": today,
         "items": items,
     }
     write_hdfs_text(spark, SERVING_STATS, json.dumps(payload, ensure_ascii=False, indent=2))

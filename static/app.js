@@ -386,7 +386,8 @@
   }
 
   function renderStats(stats) {
-    $("#batch-updated-at").textContent = `마지막 배치: ${formatTime(stats.generated_at)}`;
+    const dayText = stats.service_date ? `운행일 ${stats.service_date} · ` : "";
+    $("#batch-updated-at").textContent = `${dayText}마지막 배치: ${formatTime(stats.generated_at)}`;
     const grid = $("#stats-grid");
     grid.innerHTML = (stats.items || [])
       .map((item) => {

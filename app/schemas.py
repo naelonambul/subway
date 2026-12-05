@@ -85,6 +85,7 @@ class StationStatItem(BaseModel):
 
 class StatsResponse(BaseModel):
     generated_at: str | None = None
+    service_date: str | None = None
     items: list[StationStatItem] = Field(default_factory=list)
 
 
