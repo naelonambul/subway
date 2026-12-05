@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -27,15 +28,22 @@ KST = ZoneInfo("Asia/Seoul")
 
 
 def write_hdfs_text(spark: SparkSession, uri: str, content: str) -> None:
+    """Publish a complete UTF-8 file to HDFS via a staging path."""
     jvm = spark._jvm
     conf = spark._jsc.hadoopConfiguration()
-    path = jvm.org.apache.hadoop.fs.Path(uri)
-    fs = path.getFileSystem(conf)
-    out = fs.create(path, True)
+    target_path = jvm.org.apache.hadoop.fs.Path(uri)
+    fs = target_path.getFileSystem(conf)
+    tmp_path = jvm.org.apache.hadoop.fs.Path(f"{HDFS_BASE}/_staging/spark_{uuid.uuid4().hex}.tmp")
+    fs.mkdirs(tmp_path.getParent())
+    fs.mkdirs(target_path.getParent())
+    out = fs.create(tmp_path, True)
     try:
         out.write(bytearray(content.encode("utf-8")))
     finally:
         out.close()
+    if fs.exists(target_path):
+        fs.delete(target_path, False)
+    fs.rename(tmp_path, target_path)
 
 
 def hdfs_exists(spark: SparkSession, uri: str) -> bool:
