@@ -36,7 +36,7 @@
 ## Risks
 
 - 코레일 시간표 개정 시 CSV 재변환 필요 → `scripts/convert_korail_timetable.py`로 갱신
-- 서울시 API 일일 호출 한도 초과 시 `ERROR-337`이 발생할 수 있다. 코드 주석과 클러스터 설정 예시의 기준에 따라 `POLL_INTERVAL=480`을 유지한다(5개 역 기준, 정기 수집만 하루 약 900회).
+- 서울시 API 일일 호출 한도 초과 시 `ERROR-337`이 발생할 수 있다. 일괄 API와 시간대별 간격으로 하루 약 930회에 맞추고, 한도에 닿으면 다음 날까지 멈춘다([bulk-arrival-polling](../bulk-arrival-polling/plan.md)).
 - 소켓 프로듀서 재시작 시 스트리밍 종료, 기존 체크포인트에서 재개 불가 → 프로듀서를 재시작한 뒤 새 체크포인트로 스트리밍을 다시 제출한다.
 - 이전 배치가 끝나지 않으면 cron이 다음 회차를 건너뜀 → `batch-cron.log`의 `skip` 기록과 `batch-last.log`를 확인한다.
 - Spark 배치는 통계 JSON을 직접 덮어쓰고, 스트리밍은 기존 실시간 JSON을 지운 뒤 `rename`한다 → 교체 중에도 조회할 수 있는지 검증하고 교체 방식을 보완한다 (가정).
