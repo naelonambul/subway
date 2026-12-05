@@ -240,6 +240,7 @@ async def health() -> HealthResponse:
         last_collected_at=rt.get("updated_at"),
         last_batch_at=st.get("generated_at"),
         timetable_rows=timetable.row_count,
+        serving_read_only=settings.SERVING_READ_ONLY,
     )
 
 
@@ -337,13 +338,24 @@ async def get_stats(
     )
 
 
+def _reject_if_read_only() -> None:
+    # In cluster mode Spark owns serving/*.json; a FastAPI write would overwrite Spark's results.
+    if settings.SERVING_READ_ONLY:
+        raise HTTPException(
+            status_code=409,
+            detail="SERVING_READ_ONLY=true: 수집·집계는 Spark 스트리밍/배치 작업이 담당합니다.",
+        )
+
+
 @app.post("/api/pipeline/collect", response_model=CollectResponse, tags=["pipeline"])
 async def trigger_collect() -> CollectResponse:
+    _reject_if_read_only()
     return await safe_collect_once()
 
 
 @app.post("/api/pipeline/batch", response_model=BatchRunResponse, tags=["pipeline"])
 async def trigger_batch() -> BatchRunResponse:
+    _reject_if_read_only()
     return run_batch_aggregation(storage)
 
 

@@ -1,0 +1,3 @@
+# gw VM, user lab: Spark batch aggregation every 10 minutes (the producer polls every 8 minutes).
+# Install: crontab -l 2>/dev/null | cat - deploy/cluster/subway-batch.cron | crontab -
+*/10 * * * * /home/lab/subway/deploy/cluster/run-batch.sh

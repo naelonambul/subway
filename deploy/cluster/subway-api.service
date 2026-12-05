@@ -1,0 +1,15 @@
+[Unit]
+Description=Subway delay FastAPI (web + API on :8000)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=lab
+WorkingDirectory=/home/lab/subway
+EnvironmentFile=/home/lab/subway/.env
+ExecStart=/opt/lab-runtime/venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,15 @@
+[Unit]
+Description=Subway socket producer for Spark Streaming (:7777)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=lab
+WorkingDirectory=/home/lab/subway
+EnvironmentFile=/home/lab/subway/.env
+ExecStart=/opt/lab-runtime/venv/bin/python spark/socket_producer.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
