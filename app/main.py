@@ -4,6 +4,7 @@ import asyncio
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from pathlib import Path
+from statistics import median
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -95,6 +96,32 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 KST = ZoneInfo("Asia/Seoul")
 
+
+def station_face_summary(valid_secs: list[int]) -> dict[str, Any]:
+    """Delay fields of a map node. The face (worst_* and anger_score) follows the median train:
+    with 5-8 trains listed per station, one very late train moved the max and the mean too much."""
+    if not valid_secs:
+        return {
+            "avg_delay_min": None,
+            "max_delay_min": None,
+            "median_delay_min": None,
+            "worst_status": "UNKNOWN",
+            "worst_status_label": "확인 불가",
+            "worst_status_color": "gray",
+            "anger_score": 0,
+        }
+    median_sec = median(valid_secs)
+    status, label, color = classify_delay(int(median_sec))
+    return {
+        "avg_delay_min": round((sum(valid_secs) / len(valid_secs)) / 60.0, 1),
+        "max_delay_min": round(max(valid_secs) / 60.0, 1),
+        "median_delay_min": round(median_sec / 60.0, 1),
+        "worst_status": status,
+        "worst_status_label": label,
+        "worst_status_color": color,
+        "anger_score": min(100, int(round((median_sec / 360.0) * 100))),
+    }
+
 SPEECH_AM = {
     "NORMAL": "오늘은 출근 순조롭네~",
     "SLIGHT_DELAY": "어... 출근 슬슬 늦는데?",
@@ -144,18 +171,7 @@ async def get_map_overview() -> MapOverviewResponse:
             for i in items
             if i.status != "UNKNOWN" and i.expected_delay_sec is not None
         ]
-        if valid_secs:
-            max_sec = max(valid_secs)
-            avg_min = round((sum(valid_secs) / len(valid_secs)) / 60.0, 1)
-            max_min = round(max_sec / 60.0, 1)
-            worst_status, worst_label, worst_color = classify_delay(max_sec)
-            anger_score = min(100, int(round((max_sec / 360.0) * 100)))
-        else:
-            avg_min = None
-            max_min = None
-            worst_status, worst_label, worst_color = "UNKNOWN", "확인 불가", "gray"
-            anger_score = 0
-
+        summary = station_face_summary(valid_secs)
         nodes.append(
             StationMapNode(
                 statn_id=station.statn_id,
@@ -163,13 +179,8 @@ async def get_map_overview() -> MapOverviewResponse:
                 is_primary=station.is_primary,
                 total_trains=len(items),
                 valid_trains=len(valid_secs),
-                avg_delay_min=avg_min,
-                max_delay_min=max_min,
-                worst_status=worst_status,
-                worst_status_label=worst_label,
-                worst_status_color=worst_color,
-                anger_score=anger_score,
-                speech_bubble=get_speech_bubble(worst_status),
+                speech_bubble=get_speech_bubble(summary["worst_status"]),
+                **summary,
             )
         )
 

@@ -117,6 +117,8 @@ class StationMapNode(BaseModel):
     valid_trains: int
     avg_delay_min: float | None = None
     max_delay_min: float | None = None
+    # worst_* and anger_score follow the median train's delay (one late train no longer sets the face)
+    median_delay_min: float | None = None
     worst_status: DelayStatus
     worst_status_label: str
     worst_status_color: DelayColor

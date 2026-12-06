@@ -10,8 +10,38 @@ Ship it next to the job with `spark-submit --py-files spark/delay_rules.py ...`.
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta
 
 STALE_THRESHOLD_SEC_DEFAULT = 360
+# How long a train's first "도착" time is kept at a station
+ARRIVAL_HOLD_SEC = 1800
+
+
+class ArrivalMemo:
+    """Keeps the expected arrival fixed once a train was seen arriving (arvlCd 1) at a station.
+
+    The API keeps sending "도착" while a train stands at the platform (광명 shuttles at 금천구청
+    wait 20+ min) and sometimes after it left; each repeat has a later recptnDt, so
+    recptnDt + 0 kept pushing the delay up (2026-12-06: median +6.9 min, up to +28.8 min).
+    Later observations of the same train at that station within ARRIVAL_HOLD_SEC reuse the first
+    arrival time. key = (service_date, statn_nm, updn_line, btrain_no).
+    """
+
+    def __init__(self, hold_sec: int = ARRIVAL_HOLD_SEC) -> None:
+        self.hold = timedelta(seconds=hold_sec)
+        self._first: dict[tuple, datetime] = {}
+
+    def expected(self, key: tuple, recptn_dt: datetime, barvl_dt: int, arvl_cd: str) -> datetime:
+        first = self._first.get(key)
+        if first is not None and recptn_dt - first <= self.hold:
+            return first
+        expected = recptn_dt + timedelta(seconds=barvl_dt)
+        if arvl_cd == "1":
+            self._first[key] = expected
+        return expected
+
+    def prune(self, now: datetime) -> None:
+        self._first = {k: t for k, t in self._first.items() if now - t <= self.hold}
 
 
 def parse_barvl_dt(raw: str | None) -> int:

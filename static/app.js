@@ -170,10 +170,13 @@
       const pos = STATION_COORDS[node.statn_nm] || { x: 480, y: 200 };
       const isSelected = node.statn_nm === state.selectedStation;
       const badgeColor = COLOR_HEX[node.worst_status_color] || COLOR_HEX.gray;
+      // The face follows the median train; the max stays in the tooltip and the station detail
       const delayText =
-        node.max_delay_min !== null && node.max_delay_min !== undefined
-          ? `최대 ${node.max_delay_min}분`
+        node.median_delay_min !== null && node.median_delay_min !== undefined
+          ? `중앙값 ${node.median_delay_min}분`
           : "확인 불가";
+      const maxText =
+        node.max_delay_min !== null && node.max_delay_min !== undefined ? ` (최대 ${node.max_delay_min}분)` : "";
       const starPrefix = node.is_primary ? "★ " : "";
       const bubbleW = Math.max(128, node.speech_bubble.length * 10.5 + 20);
 
@@ -184,8 +187,9 @@
           transform="translate(${pos.x}, ${pos.y})"
           tabindex="0"
           role="button"
-          aria-label="${escapeHtml(node.statn_nm)}역 ${escapeHtml(node.worst_status_label)} ${delayText}"
+          aria-label="${escapeHtml(node.statn_nm)}역 ${escapeHtml(node.worst_status_label)} ${delayText}${maxText}"
         >
+          <title>${escapeHtml(node.statn_nm)}역 연착 중앙값 ${delayText.replace("중앙값 ", "")}${maxText}</title>
           <!-- Selection halo -->
           <circle class="station-halo" cx="0" cy="0" r="22" fill="${badgeColor}" opacity="0.28"/>
 
