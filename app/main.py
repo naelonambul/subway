@@ -210,8 +210,9 @@ async def get_map_overview() -> MapOverviewResponse:
     active_trains: list[ActiveTrainTrack] = []
     for (_, _), obs in sorted(best_obs_by_train.items(), key=lambda kv: (kv[1].updn_line, kv[1].barvl_dt)):
         st_idx = corridor_index[obs.statn_nm]
-        # Position train smoothly within the segment approaching its next station
-        hops_away = min(0.85, obs.barvl_dt / 240.0)
+        # Keep the train in the half of the segment next to the station it is heading to, so it
+        # reads as that station's train: 0.1 segment per minute, at most 0.45
+        hops_away = min(0.45, obs.barvl_dt / 600.0)
         if obs.updn_line == "상행":
             progress = st_idx - hops_away
         else:

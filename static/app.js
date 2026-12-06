@@ -274,20 +274,20 @@
     // 46x16 markers (direction + train number) in the gap between the passenger (shoulders end
     // 28 px above the track) and the nameplate (starts 26 px below): 상행 above the track, 하행
     // below. At a station they touch the passenger or the nameplate by about 3 px at most.
-    // Trains close together slide sideways along the track instead of stacking up into them.
-    const SLIDE_PX = 50;
+    // Trains close together first take a second row 17 px further out (over the passenger or
+    // nameplate a little), then shift half a marker sideways, so they stay near their station.
+    const SLOTS = [[0, 0], [0, 1], [26, 0], [-26, 0], [26, 1], [-26, 1]];
     const placed = [];
     layer.innerHTML = trains
       .map((tr) => {
         const prog = tr.progress_index;
         const isUp = tr.updn_line === "상행";
         const pt = interpolateTrackPoint(prog);
-        let dx = 0;
-        for (let k = 1; k < 8 && placed.some((p) => p.isUp === isUp && Math.abs(p.x - (pt.x + dx)) < SLIDE_PX); k += 1) {
-          dx = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * SLIDE_PX; // +50, -50, +100, -100, ...
-        }
-        placed.push({ isUp, x: pt.x + dx });
-        const yOffset = isUp ? -21 : 21;
+        const clash = ([dx, row]) =>
+          placed.some((p) => p.isUp === isUp && p.row === row && Math.abs(p.x - (pt.x + dx)) < 48);
+        const [dx, row] = SLOTS.find((s) => !clash(s)) || SLOTS[0];
+        placed.push({ isUp, row, x: pt.x + dx });
+        const yOffset = (isUp ? -1 : 1) * (21 + row * 17);
         const fill = COLOR_HEX[tr.status_color] || "#0052a4";
         const arrow = isUp ? "▶" : "◀";
         const delayTxt =
