@@ -11,6 +11,10 @@
 HDFS `/subway/curated/spark_events`, `/subway/serving/realtime_latest.json` → Spark 배치 →
 `/subway/serving/stats_latest.json` → FastAPI(읽기 전용) → 브라우저.
 
+![팀 클러스터 아키텍처](../../docs/architecture.svg)
+
+원본은 [`docs/architecture.excalidraw`](../../docs/architecture.excalidraw)입니다(excalidraw.com에서 열어 수정).
+
 ## 사전 조건
 
 - 클러스터 VM의 `/etc/hosts`는 FQDN과 짧은 이름을 함께 가져야 합니다. YARN이 NodeManager를
