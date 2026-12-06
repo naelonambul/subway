@@ -6,7 +6,9 @@ Streams one JSON line per subway arrival record to connected Spark clients.
 - live mode: one poll reads the Seoul bulk arrival API (`realtimeStationArrival/{start}/{end}/ALL`,
   at most 1000 rows per call, about 3 calls for all stations) and keeps our 5 Line 1 stations.
   The interval depends on the time of day (rush hour / other service hours / no polling at night)
-  so the daily quota (1000 calls per key) is not used up.
+  so the daily quota (1000 calls per key) is not used up. With several keys (SEOUL_API_KEYS, one
+  per team member) each poll uses the key with the fewest calls today and the default intervals
+  shrink in proportion.
 - mock mode: synthetic records every POLL_INTERVAL seconds.
 
 Usage (service VM, see deploy/cluster/subway-producer.service):
@@ -28,14 +30,18 @@ PORT = int(os.getenv("SOCKET_PORT", "7777"))
 POLL_INTERVAL = int(os.getenv("POLL_INTERVAL", "15"))  # mock mode only
 DATA_SOURCE = os.getenv("DATA_SOURCE", "mock").lower()
 SEOUL_API_KEY = os.getenv("SEOUL_API_KEY", "")
+# Comma-separated keys (each with its own daily quota); falls back to SEOUL_API_KEY
+SEOUL_API_KEYS = [k.strip() for k in (os.getenv("SEOUL_API_KEYS") or SEOUL_API_KEY).split(",") if k.strip()]
 SEOUL_API_BASE = os.getenv("SEOUL_API_BASE_URL", "http://swopenAPI.seoul.go.kr/api/subway")
 
 KST = ZoneInfo("Asia/Seoul")
 
 # live mode polling schedule (KST). One poll costs about 3 calls (4 when over 3000 rows).
-# Rush hour 5h at 150s ~= 120 polls, other service hours 15h at 360s ~= 150 polls -> ~930 calls/day.
-POLL_INTERVAL_PEAK = int(os.getenv("POLL_INTERVAL_PEAK", "150"))
-POLL_INTERVAL_OFFPEAK = int(os.getenv("POLL_INTERVAL_OFFPEAK", "360"))
+# Per key: rush hour 5h at 150s ~= 120 polls, other service hours 15h at 360s ~= 150 polls
+# -> ~930 calls/day. With N keys the defaults are divided by N (2 keys: 75s / 180s).
+_KEY_COUNT = max(1, len(SEOUL_API_KEYS))
+POLL_INTERVAL_PEAK = int(os.getenv("POLL_INTERVAL_PEAK") or 150 // _KEY_COUNT)
+POLL_INTERVAL_OFFPEAK = int(os.getenv("POLL_INTERVAL_OFFPEAK") or 360 // _KEY_COUNT)
 PEAK_WINDOWS = os.getenv("PEAK_WINDOWS", "07:00-09:30,17:30-20:00")
 QUIET_WINDOW = os.getenv("QUIET_WINDOW", "01:00-05:00")  # no trains, no calls
 DAILY_CALL_LIMIT = int(os.getenv("DAILY_CALL_LIMIT", "1000"))
@@ -94,7 +100,42 @@ client_connected = threading.Event()
 
 
 class QuotaExceeded(RuntimeError):
-    """Seoul API ERROR-337: the daily call quota for this key is used up."""
+    """This key can't be used today: ERROR-337 (daily quota used up) or INFO-100 (key invalid/expired)."""
+
+
+class KeyBudget:
+    """Calls per key today (KST). pick() gives the key with the fewest calls still under the limit."""
+
+    def __init__(self, keys: list[str], limit: int) -> None:
+        self.keys = list(keys)
+        self.limit = limit
+        self.day = None
+        self.used: dict[str, int] = {}
+
+    def _roll(self, today) -> None:
+        if today != self.day:
+            self.day = today
+            self.used = {k: 0 for k in self.keys}
+
+    def pick(self, today) -> str | None:
+        self._roll(today)
+        open_keys = [k for k in self.keys if self.used[k] < self.limit]
+        return min(open_keys, key=lambda k: self.used[k]) if open_keys else None
+
+    def spend(self, today, key: str, calls: int) -> None:
+        self._roll(today)
+        self.used[key] += calls
+
+    def exhaust(self, today, key: str) -> None:
+        self._roll(today)
+        self.used[key] = self.limit
+
+    def total(self) -> int:
+        return sum(self.used.values())
+
+    def label(self, key: str) -> str:
+        """Never print a key: key #1, #2, ..."""
+        return f"key #{self.keys.index(key) + 1}"
 
 
 def _parse_windows(spec: str) -> list[tuple[int, int]]:
@@ -134,8 +175,9 @@ def seconds_until(now: datetime, hhmm: str) -> int:
     return max(60, int((target - now).total_seconds()))
 
 
-def _fetch_bulk_page(start: int, end: int) -> tuple[list[dict], int]:
-    url = f"{SEOUL_API_BASE}/{SEOUL_API_KEY}/json/realtimeStationArrival/{start}/{end}/ALL"
+def _fetch_bulk_page(start: int, end: int, key: str | None = None) -> tuple[list[dict], int]:
+    key = key if key is not None else (SEOUL_API_KEYS[0] if SEOUL_API_KEYS else "")
+    url = f"{SEOUL_API_BASE}/{key}/json/realtimeStationArrival/{start}/{end}/ALL"
     with urllib.request.urlopen(url, timeout=30) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     # Errors come back as HTTP 200 with a code instead of realtimeArrivalList,
@@ -144,7 +186,7 @@ def _fetch_bulk_page(start: int, end: int) -> tuple[list[dict], int]:
     code = str(err.get("code") or "")
     if code == "INFO-200":  # no arrivals right now (e.g. late night) — not an error
         return [], 0
-    if code == "ERROR-337":
+    if code in ("ERROR-337", "INFO-100"):
         raise QuotaExceeded(f"Seoul API {code}: {err.get('message', '').strip()}")
     if "realtimeArrivalList" not in data and code and code != "INFO-000":
         raise RuntimeError(f"Seoul API {code}: {err.get('message', '').strip()}")
@@ -152,14 +194,14 @@ def _fetch_bulk_page(start: int, end: int) -> tuple[list[dict], int]:
     return rows, int(err.get("total") or len(rows))
 
 
-def fetch_live_all() -> tuple[list[dict], int]:
-    """Read every page of the bulk arrival API; return (our 5 stations' Line 1 rows, API calls used)."""
+def fetch_live_all(key: str | None = None) -> tuple[list[dict], int]:
+    """Read every page of the bulk arrival API with one key; return (our 5 stations' Line 1 rows, API calls used)."""
     station_names = {name for _, name in STATIONS}
     rows: list[dict] = []
     calls = 0
     start = 1  # row numbers start at 1 (0/999 returns only 999 rows)
     while True:
-        page, total = _fetch_bulk_page(start, start + BULK_PAGE_SIZE - 1)
+        page, total = _fetch_bulk_page(start, start + BULK_PAGE_SIZE - 1, key)
         calls += 1
         rows.extend(page)
         start += BULK_PAGE_SIZE
@@ -240,9 +282,10 @@ def main() -> None:
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server.bind((HOST, PORT))
     server.listen(5)
-    live = DATA_SOURCE == "live" and bool(SEOUL_API_KEY)
+    live = DATA_SOURCE == "live" and bool(SEOUL_API_KEYS)
     schedule = (
-        f"peak={POLL_INTERVAL_PEAK}s {PEAK_WINDOWS}, offpeak={POLL_INTERVAL_OFFPEAK}s, quiet {QUIET_WINDOW}"
+        f"{len(SEOUL_API_KEYS)} key(s), peak={POLL_INTERVAL_PEAK}s {PEAK_WINDOWS}, "
+        f"offpeak={POLL_INTERVAL_OFFPEAK}s, quiet {QUIET_WINDOW}"
         if live
         else f"interval={POLL_INTERVAL}s"
     )
@@ -250,12 +293,10 @@ def main() -> None:
 
     threading.Thread(target=accept_loop, args=(server,), daemon=True).start()
 
-    calls_day = datetime.now(KST).date()
-    calls_today = 0
+    budget = KeyBudget(SEOUL_API_KEYS, DAILY_CALL_LIMIT)
     while True:
         now = datetime.now(KST)
-        if now.date() != calls_day:
-            calls_day, calls_today = now.date(), 0
+        today = now.date()
         with clients_lock:
             has_clients = len(clients) > 0
 
@@ -265,22 +306,28 @@ def main() -> None:
             if wait is None:
                 wait = seconds_until(now, QUIET_WINDOW.split("-")[1])
                 print(f"[socket-producer] Quiet hours, next poll in {wait}s", flush=True)
-            elif calls_today >= DAILY_CALL_LIMIT:
+            elif budget.pick(today) is None:
                 wait = seconds_until(now, "00:05")
-                print(f"[socket-producer] {calls_today} calls today, pausing {wait}s until tomorrow", flush=True)
+                print(f"[socket-producer] {budget.total()} calls today, all keys used up, pausing {wait}s until tomorrow", flush=True)
             elif has_clients:
+                key = budget.pick(today)
                 try:
-                    records, calls = fetch_live_all()
-                    calls_today += calls
+                    records, calls = fetch_live_all(key)
+                    budget.spend(today, key, calls)
                     for rec in records:
                         rec["collected_at"] = now.isoformat()
                         rec["data_source"] = "live"
-                    print(f"[socket-producer] {calls} API calls ({calls_today} today)", flush=True)
+                    print(
+                        f"[socket-producer] {calls} API calls with {budget.label(key)} "
+                        f"({budget.used[key]} on it, {budget.total()} today)",
+                        flush=True,
+                    )
                     broadcast_lines(records)
                 except QuotaExceeded as exc:
-                    calls_today = DAILY_CALL_LIMIT
-                    wait = seconds_until(now, "00:05")
-                    print(f"[socket-producer] {exc}; pausing {wait}s until tomorrow", flush=True)
+                    # Skip this key until tomorrow; retry right away with another one if any is left
+                    budget.exhaust(today, key)
+                    wait = 1 if budget.pick(today) is not None else seconds_until(now, "00:05")
+                    print(f"[socket-producer] {budget.label(key)}: {exc}; next wait {wait}s", flush=True)
                 except Exception as exc:
                     print(f"[socket-producer] Error: {exc}", flush=True)
         elif has_clients:

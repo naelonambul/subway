@@ -28,7 +28,7 @@ HDFS `/subway/curated/spark_events`, `/subway/serving/realtime_latest.json` → 
 
 ```bash
 cd /home/lab/subway
-cp deploy/cluster/env.cluster.example .env   # SEOUL_API_KEY 입력
+cp deploy/cluster/env.cluster.example .env   # SEOUL_API_KEYS=키1,키2 입력
 sudo /opt/lab-runtime/venv/bin/pip install -r requirements.txt
 sudo cp deploy/cluster/subway-api.service deploy/cluster/subway-producer.service /etc/systemd/system/
 sudo systemctl daemon-reload
