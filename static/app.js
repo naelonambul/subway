@@ -536,7 +536,8 @@
     });
   }
 
-  // SERVING_READ_ONLY (클러스터 모드): 수집·집계는 Spark가 담당하므로 수동 버튼을 잠근다
+  // SERVING_READ_ONLY (클러스터 모드): 수집·집계는 Spark가 담당하므로(FastAPI는 409) 수동 버튼을
+  // 숨기고 자동 주기 안내를 보여 준다. 로컬 목 모드에서는 버튼을 그대로 쓴다.
   async function applyServingMode() {
     try {
       const health = await fetchJson("/api/health");
@@ -545,8 +546,11 @@
         const btn = $(id);
         btn.disabled = true;
         btn.dataset.readOnly = "true";
-        btn.title = "클러스터 모드: Spark 스트리밍/배치가 자동으로 수집·집계합니다";
+        btn.hidden = true;
       }
+      const note = $("#serving-note");
+      note.hidden = false;
+      note.title = "클러스터 모드: 프로듀서가 출퇴근 시간 2.5분, 그 외 6분마다 서울시 API를 불러 Spark 스트리밍이 처리하고, 통계는 Spark 배치가 10분마다 집계합니다";
     } catch (err) {
       console.error("Health check failed:", err);
     }
