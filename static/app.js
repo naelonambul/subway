@@ -271,10 +271,11 @@
     const layer = $("#map-trains-layer");
     if (!layer) return;
 
-    // Small markers in the gap between the passenger (shoulders end 28 px above the track) and
-    // the nameplate (starts 26 px below): 상행 just above the track, 하행 just below.
+    // 46x16 markers (direction + train number) in the gap between the passenger (shoulders end
+    // 28 px above the track) and the nameplate (starts 26 px below): 상행 above the track, 하행
+    // below. At a station they touch the passenger or the nameplate by about 3 px at most.
     // Trains close together slide sideways along the track instead of stacking up into them.
-    const SLIDE_PX = 27;
+    const SLIDE_PX = 50;
     const placed = [];
     layer.innerHTML = trains
       .map((tr) => {
@@ -283,10 +284,10 @@
         const pt = interpolateTrackPoint(prog);
         let dx = 0;
         for (let k = 1; k < 8 && placed.some((p) => p.isUp === isUp && Math.abs(p.x - (pt.x + dx)) < SLIDE_PX); k += 1) {
-          dx = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * SLIDE_PX; // +27, -27, +54, -54, ...
+          dx = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * SLIDE_PX; // +50, -50, +100, -100, ...
         }
         placed.push({ isUp, x: pt.x + dx });
-        const yOffset = isUp ? -19 : 19;
+        const yOffset = isUp ? -21 : 21;
         const fill = COLOR_HEX[tr.status_color] || "#0052a4";
         const arrow = isUp ? "▶" : "◀";
         const delayTxt =
@@ -298,8 +299,8 @@
         return `
           <g class="train-marker" transform="translate(${(pt.x + dx).toFixed(1)}, ${(pt.y + yOffset).toFixed(1)})">
             <title>${escapeHtml(tooltip)}</title>
-            <rect x="-12" y="-6" width="24" height="12" rx="4" fill="${fill}" stroke="#1e293b" stroke-width="1.6"/>
-            <text x="0" y="3.5" text-anchor="middle" class="train-label">${arrow}</text>
+            <rect x="-23" y="-8" width="46" height="16" rx="5" fill="${fill}" stroke="#1e293b" stroke-width="1.8"/>
+            <text x="0" y="3.5" text-anchor="middle" class="train-label">${arrow}${escapeHtml(tr.btrain_no)}</text>
           </g>
         `;
       })
