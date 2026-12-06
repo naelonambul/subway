@@ -271,20 +271,22 @@
     const layer = $("#map-trains-layer");
     if (!layer) return;
 
-    // Bounded overlap avoidance using vertical stacking (never loops infinitely)
-    const usedSlots = [];
+    // Small markers in the gap between the passenger (shoulders end 28 px above the track) and
+    // the nameplate (starts 26 px below): 상행 just above the track, 하행 just below.
+    // Trains close together slide sideways along the track instead of stacking up into them.
+    const SLIDE_PX = 27;
+    const placed = [];
     layer.innerHTML = trains
       .map((tr) => {
         const prog = tr.progress_index;
         const isUp = tr.updn_line === "상행";
-        const overlapCount = usedSlots.filter(
-          (s) => s.isUp === isUp && Math.abs(s.prog - prog) < 0.35
-        ).length;
-        usedSlots.push({ prog, isUp });
-
         const pt = interpolateTrackPoint(prog);
-        const stackStep = overlapCount * 24;
-        const yOffset = isUp ? -(16 + stackStep) : 16 + stackStep;
+        let dx = 0;
+        for (let k = 1; k < 8 && placed.some((p) => p.isUp === isUp && Math.abs(p.x - (pt.x + dx)) < SLIDE_PX); k += 1) {
+          dx = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * SLIDE_PX; // +27, -27, +54, -54, ...
+        }
+        placed.push({ isUp, x: pt.x + dx });
+        const yOffset = isUp ? -19 : 19;
         const fill = COLOR_HEX[tr.status_color] || "#0052a4";
         const arrow = isUp ? "▶" : "◀";
         const delayTxt =
@@ -294,11 +296,10 @@
         const tooltip = `#${tr.btrain_no} ${tr.bstatn_nm}행 (${tr.updn_line}) · ${tr.next_station}역 ${Math.round(tr.barvl_dt / 60)}분 전 · 예상연착 ${delayTxt}`;
 
         return `
-          <g class="train-marker" transform="translate(${pt.x.toFixed(1)}, ${(pt.y + yOffset).toFixed(1)})">
+          <g class="train-marker" transform="translate(${(pt.x + dx).toFixed(1)}, ${(pt.y + yOffset).toFixed(1)})">
             <title>${escapeHtml(tooltip)}</title>
-            <rect x="-32" y="-11" width="64" height="22" rx="7" fill="${fill}" stroke="#1e293b" stroke-width="2"/>
-            <rect x="-28" y="-7" width="12" height="8" rx="2" fill="#e0f2fe" stroke="#1e293b" stroke-width="1"/>
-            <text x="5" y="3.5" text-anchor="middle" class="train-label">${arrow}#${escapeHtml(tr.btrain_no)}</text>
+            <rect x="-12" y="-6" width="24" height="12" rx="4" fill="${fill}" stroke="#1e293b" stroke-width="1.6"/>
+            <text x="0" y="3.5" text-anchor="middle" class="train-label">${arrow}</text>
           </g>
         `;
       })
