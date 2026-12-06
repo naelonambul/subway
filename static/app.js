@@ -219,9 +219,9 @@
 
           <!-- Station Nameplate + Delay Pill -->
           <g transform="translate(0, 26)" filter="url(#comic-shadow)">
-            <rect x="-68" y="0" width="136" height="44" rx="10" fill="#ffffff" stroke="#1e293b" stroke-width="2.2"/>
+            <rect x="-75" y="0" width="150" height="44" rx="10" fill="#ffffff" stroke="#1e293b" stroke-width="2.2"/>
             <text x="0" y="17" text-anchor="middle" class="station-label-text">${starPrefix}${escapeHtml(node.statn_nm)}</text>
-            <rect x="-60" y="23" width="120" height="17" rx="8.5" fill="${badgeColor}"/>
+            <rect x="-68" y="23" width="136" height="17" rx="8.5" fill="${badgeColor}"/>
             <text x="0" y="35" text-anchor="middle" class="station-delay-text">${escapeHtml(node.worst_status_label)} · ${delayText}</text>
           </g>
         </g>
