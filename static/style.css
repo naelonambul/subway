@@ -92,6 +92,11 @@ body {
   gap: 8px;
 }
 
+/* `hidden` must win over the display of .pill / .btn (cluster mode hides the manual buttons) */
+[hidden] {
+  display: none !important;
+}
+
 .pill {
   display: inline-flex;
   align-items: center;

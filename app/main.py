@@ -4,6 +4,7 @@ import asyncio
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from pathlib import Path
+from statistics import median
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -95,6 +96,46 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 KST = ZoneInfo("Asia/Seoul")
 
+
+# Trains the API lists at a station they never stop at: 광명 shuttles leave the line at 금천구청,
+# yet the API lists them in 석수 하행 (no timetable match there, so they showed as 확인 불가)
+NOT_STOPPING: dict[tuple[str, str], set[str]] = {("석수", "하행"): {"광명"}}
+
+
+def stopping_items(stations: dict[str, list[dict[str, Any]]], station: str) -> list[dict[str, Any]]:
+    """Snapshot rows of `station`, without trains that do not stop there."""
+    return [
+        row
+        for row in stations.get(station, [])
+        if row.get("bstatn_nm") not in NOT_STOPPING.get((station, row.get("updn_line", "")), ())
+    ]
+
+
+def station_face_summary(valid_secs: list[int]) -> dict[str, Any]:
+    """Delay fields of a map node. The face (worst_* and anger_score) follows the median train:
+    with 5-8 trains listed per station, one very late train moved the max and the mean too much."""
+    if not valid_secs:
+        return {
+            "avg_delay_min": None,
+            "max_delay_min": None,
+            "median_delay_min": None,
+            "worst_status": "UNKNOWN",
+            "worst_status_label": "확인 불가",
+            "worst_status_color": "gray",
+            "anger_score": 0,
+        }
+    median_sec = median(valid_secs)
+    status, label, color = classify_delay(int(median_sec))
+    return {
+        "avg_delay_min": round((sum(valid_secs) / len(valid_secs)) / 60.0, 1),
+        "max_delay_min": round(max(valid_secs) / 60.0, 1),
+        "median_delay_min": round(median_sec / 60.0, 1),
+        "worst_status": status,
+        "worst_status_label": label,
+        "worst_status_color": color,
+        "anger_score": min(100, int(round((median_sec / 360.0) * 100))),
+    }
+
 SPEECH_AM = {
     "NORMAL": "오늘은 출근 순조롭네~",
     "SLIGHT_DELAY": "어... 출근 슬슬 늦는데?",
@@ -133,7 +174,8 @@ async def get_map_overview() -> MapOverviewResponse:
         else:
             snapshot = {}
 
-    stations_data: dict[str, list[dict[str, Any]]] = snapshot.get("stations", {})
+    raw_stations: dict[str, list[dict[str, Any]]] = snapshot.get("stations", {})
+    stations_data = {st: stopping_items(raw_stations, st) for st in raw_stations}
     nodes: list[StationMapNode] = []
 
     for station in TARGET_STATIONS:
@@ -144,18 +186,7 @@ async def get_map_overview() -> MapOverviewResponse:
             for i in items
             if i.status != "UNKNOWN" and i.expected_delay_sec is not None
         ]
-        if valid_secs:
-            max_sec = max(valid_secs)
-            avg_min = round((sum(valid_secs) / len(valid_secs)) / 60.0, 1)
-            max_min = round(max_sec / 60.0, 1)
-            worst_status, worst_label, worst_color = classify_delay(max_sec)
-            anger_score = min(100, int(round((max_sec / 360.0) * 100)))
-        else:
-            avg_min = None
-            max_min = None
-            worst_status, worst_label, worst_color = "UNKNOWN", "확인 불가", "gray"
-            anger_score = 0
-
+        summary = station_face_summary(valid_secs)
         nodes.append(
             StationMapNode(
                 statn_id=station.statn_id,
@@ -163,13 +194,8 @@ async def get_map_overview() -> MapOverviewResponse:
                 is_primary=station.is_primary,
                 total_trains=len(items),
                 valid_trains=len(valid_secs),
-                avg_delay_min=avg_min,
-                max_delay_min=max_min,
-                worst_status=worst_status,
-                worst_status_label=worst_label,
-                worst_status_color=worst_color,
-                anger_score=anger_score,
-                speech_bubble=get_speech_bubble(worst_status),
+                speech_bubble=get_speech_bubble(summary["worst_status"]),
+                **summary,
             )
         )
 
@@ -199,8 +225,9 @@ async def get_map_overview() -> MapOverviewResponse:
     active_trains: list[ActiveTrainTrack] = []
     for (_, _), obs in sorted(best_obs_by_train.items(), key=lambda kv: (kv[1].updn_line, kv[1].barvl_dt)):
         st_idx = corridor_index[obs.statn_nm]
-        # Position train smoothly within the segment approaching its next station
-        hops_away = min(0.85, obs.barvl_dt / 240.0)
+        # Keep the train in the half of the segment next to the station it is heading to, so it
+        # reads as that station's train: 0.1 segment per minute, at most 0.45
+        hops_away = min(0.45, obs.barvl_dt / 600.0)
         if obs.updn_line == "상행":
             progress = st_idx - hops_away
         else:
@@ -280,7 +307,7 @@ async def get_realtime(
         else:
             snapshot = {}
 
-    raw_items: list[dict[str, Any]] = snapshot.get("stations", {}).get(station, [])
+    raw_items = stopping_items(snapshot.get("stations", {}), station)
     items = [RealtimeArrivalItem(**row) for row in raw_items]
 
     if direction.upper() != "ALL":
@@ -334,6 +361,7 @@ async def get_stats(
 
     return StatsResponse(
         generated_at=snapshot.get("generated_at"),
+        service_date=snapshot.get("service_date"),
         items=items,
     )
 

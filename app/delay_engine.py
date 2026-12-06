@@ -77,6 +77,32 @@ def estimate_korail_barvl_dt(barvl_dt: int, arvl_cd: str, arvl_msg: str) -> int 
     return None
 
 
+ARRIVAL_HOLD_SEC = 1800
+
+
+class ArrivalMemo:
+    """Same as spark/delay_rules.py ArrivalMemo: once a train was seen arriving (arvlCd 1) at a
+    station, later observations of it there within ARRIVAL_HOLD_SEC keep that first arrival time,
+    so a "도착" message that lingers does not keep pushing the delay up.
+    key = (service_date, statn_nm, updn_line, btrain_no)."""
+
+    def __init__(self, hold_sec: int = ARRIVAL_HOLD_SEC) -> None:
+        self.hold = timedelta(seconds=hold_sec)
+        self._first: dict[tuple, datetime] = {}
+
+    def expected(self, key: tuple, recptn_dt: datetime, barvl_dt: int, arvl_cd: str) -> datetime:
+        first = self._first.get(key)
+        if first is not None and recptn_dt - first <= self.hold:
+            return first
+        expected = recptn_dt + timedelta(seconds=barvl_dt)
+        if arvl_cd == "1":
+            self._first[key] = expected
+        return expected
+
+    def prune(self, now: datetime) -> None:
+        self._first = {k: t for k, t in self._first.items() if now - t <= self.hold}
+
+
 def classify_delay(delay_sec: int) -> tuple[DelayStatus, str, DelayColor]:
     if delay_sec < 60:
         return "NORMAL", "정상", "green"
@@ -91,8 +117,10 @@ def evaluate_arrival_record(
     raw: dict[str, Any],
     timetable: TimetableStore,
     now: datetime | None = None,
+    memo: ArrivalMemo | None = None,
 ) -> RealtimeArrivalItem:
-    """Match a single raw Seoul API arrival record against timetable and compute expected delay."""
+    """Match a single raw Seoul API arrival record against timetable and compute expected delay.
+    With `memo`, a train already seen arriving at this station keeps its first arrival time."""
     now = now or datetime.now(KST)
 
     statn_id = str(raw.get("statnId", "")).strip()
@@ -158,7 +186,11 @@ def evaluate_arrival_record(
         return make_unknown("NO_TIMETABLE_MATCH", recptn_iso)
 
     scheduled_dt = resolve_scheduled_dt(service_date, entry.scheduled_arrival)
-    expected_dt = recptn_dt + timedelta(seconds=effective_barvl_dt)
+    if memo is not None:
+        key = (service_date, statn_nm, updn_line, btrain_no)
+        expected_dt = memo.expected(key, recptn_dt, effective_barvl_dt, arvl_cd)
+    else:
+        expected_dt = recptn_dt + timedelta(seconds=effective_barvl_dt)
 
     raw_delay_sec = int(round((expected_dt - scheduled_dt).total_seconds()))
     delay_sec = max(0, raw_delay_sec)

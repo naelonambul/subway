@@ -28,6 +28,7 @@ from pyspark.sql import DataFrame, SparkSession, functions as F
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from delay_rules import (  # noqa: E402
     STALE_THRESHOLD_SEC_DEFAULT,
+    ArrivalMemo,
     classify,
     estimate_korail_barvl_dt,
     parse_barvl_dt,
@@ -175,6 +176,8 @@ def main() -> None:
         return timetable_state["idx"]
 
     get_timetable()
+    # First "도착" time per train and station, kept across micro-batches in the driver
+    arrivals = ArrivalMemo()
 
     # 2. Streaming 데이터 읽기 (Socket)
     df = (
@@ -198,6 +201,7 @@ def main() -> None:
 
         now = datetime.now(KST)
         timetable_idx = get_timetable()
+        arrivals.prune(now)
         data_source = rows[0]["data_source"] or "mock"
         updated_at = rows[0]["collected_at"] or now.isoformat()
 
@@ -263,7 +267,7 @@ def main() -> None:
                 }
             else:
                 sched_dt = resolve_scheduled_dt(service_date, sched_hms)
-                exp_dt = recptn_dt + timedelta(seconds=barvl_dt)
+                exp_dt = arrivals.expected((service_date, statn_nm, updn, tno), recptn_dt, barvl_dt, arvl_cd)
                 delay_sec = max(0, int(round((exp_dt - sched_dt).total_seconds())))
                 status, label, color = classify(delay_sec)
                 ev = {

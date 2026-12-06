@@ -18,13 +18,14 @@ STATS_SERVING_PATH = "serving/stats_latest.json"
 
 def run_batch_aggregation(storage: StorageBackend) -> BatchRunResponse:
     """
-    Aggregate accumulated curated events per station:
+    Aggregate today's curated events per station (service day rolls over at 04:00 KST):
     - Exclude unmatched/invalid (UNKNOWN) records
     - Deduplicate repeated observations of the same train by taking the latest valid observation
       keyed by (service_date, statn_nm, updn_line, btrain_no)
     - Compute average/max expected delay and delayed ratio per station
     """
     now = datetime.now(KST)
+    today = get_service_date(now)
     event_files = storage.list_files(EVENTS_DIR, suffix=".jsonl")
 
     # key: (service_date, statn_nm, updn_line, btrain_no) -> (recptn_dt_iso, record)
@@ -41,13 +42,15 @@ def run_batch_aggregation(storage: StorageBackend) -> BatchRunResponse:
                 continue
             rec = json.loads(line)
             statn_nm = rec.get("statn_nm", "")
+            recptn_iso = rec.get("recptn_dt", "")
+            recptn_dt = parse_recptn_dt(recptn_iso)
+            service_date = get_service_date(recptn_dt) if recptn_dt else today
+            if service_date != today:
+                continue
             if rec.get("status") == "UNKNOWN" or rec.get("expected_delay_sec") is None:
                 excluded_by_station[statn_nm] += 1
                 continue
 
-            recptn_iso = rec.get("recptn_dt", "")
-            recptn_dt = parse_recptn_dt(recptn_iso)
-            service_date = get_service_date(recptn_dt) if recptn_dt else now.strftime("%Y-%m-%d")
             key = (
                 service_date,
                 statn_nm,
@@ -97,6 +100,7 @@ def run_batch_aggregation(storage: StorageBackend) -> BatchRunResponse:
     generated_at = now.isoformat()
     payload = {
         "generated_at": generated_at,
+        "service_date": today,
         "items": [item.model_dump() for item in items],
     }
     stats_path = storage.write_json(STATS_SERVING_PATH, payload)

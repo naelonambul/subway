@@ -170,10 +170,13 @@
       const pos = STATION_COORDS[node.statn_nm] || { x: 480, y: 200 };
       const isSelected = node.statn_nm === state.selectedStation;
       const badgeColor = COLOR_HEX[node.worst_status_color] || COLOR_HEX.gray;
+      // The face follows the median train; the max stays in the tooltip and the station detail
       const delayText =
-        node.max_delay_min !== null && node.max_delay_min !== undefined
-          ? `최대 ${node.max_delay_min}분`
+        node.median_delay_min !== null && node.median_delay_min !== undefined
+          ? `중앙값 ${node.median_delay_min}분`
           : "확인 불가";
+      const maxText =
+        node.max_delay_min !== null && node.max_delay_min !== undefined ? ` (최대 ${node.max_delay_min}분)` : "";
       const starPrefix = node.is_primary ? "★ " : "";
       const bubbleW = Math.max(128, node.speech_bubble.length * 10.5 + 20);
 
@@ -184,14 +187,9 @@
           transform="translate(${pos.x}, ${pos.y})"
           tabindex="0"
           role="button"
-          aria-label="${escapeHtml(node.statn_nm)}역 ${escapeHtml(node.worst_status_label)} ${delayText}"
+          aria-label="${escapeHtml(node.statn_nm)}역 ${escapeHtml(node.worst_status_label)} ${delayText}${maxText}"
         >
-          <!-- Selection halo -->
-          <circle class="station-halo" cx="0" cy="0" r="22" fill="${badgeColor}" opacity="0.28"/>
-
-          <!-- Track station dot -->
-          <circle class="station-ring" cx="0" cy="0" r="12" fill="#ffffff" stroke="#1e293b" stroke-width="3.5"/>
-          <circle cx="0" cy="0" r="6" fill="${badgeColor}"/>
+          <title>${escapeHtml(node.statn_nm)}역 연착 중앙값 ${delayText.replace("중앙값 ", "")}${maxText}</title>
 
           <!-- Speech Bubble -->
           <g transform="translate(0, -108)" filter="url(#comic-shadow)">
@@ -215,9 +213,9 @@
 
           <!-- Station Nameplate + Delay Pill -->
           <g transform="translate(0, 26)" filter="url(#comic-shadow)">
-            <rect x="-68" y="0" width="136" height="44" rx="10" fill="#ffffff" stroke="#1e293b" stroke-width="2.2"/>
+            <rect x="-75" y="0" width="150" height="44" rx="10" fill="#ffffff" stroke="#1e293b" stroke-width="2.2"/>
             <text x="0" y="17" text-anchor="middle" class="station-label-text">${starPrefix}${escapeHtml(node.statn_nm)}</text>
-            <rect x="-60" y="23" width="120" height="17" rx="8.5" fill="${badgeColor}"/>
+            <rect x="-68" y="23" width="136" height="17" rx="8.5" fill="${badgeColor}"/>
             <text x="0" y="35" text-anchor="middle" class="station-delay-text">${escapeHtml(node.worst_status_label)} · ${delayText}</text>
           </g>
         </g>
@@ -226,7 +224,27 @@
 
     layer.innerHTML = nodesHtml.join("");
 
-    layer.querySelectorAll(".station-node").forEach((el) => {
+    // Selection halo + station dot on the track, in a layer below the trains
+    const dotsLayer = $("#map-station-dots-layer");
+    if (dotsLayer) {
+      dotsLayer.innerHTML = (mapResp.stations || [])
+        .map((node) => {
+          const pos = STATION_COORDS[node.statn_nm] || { x: 480, y: 200 };
+          const isSelected = node.statn_nm === state.selectedStation;
+          const badgeColor = COLOR_HEX[node.worst_status_color] || COLOR_HEX.gray;
+          return `
+            <g class="station-node ${isSelected ? "selected" : ""}" data-station="${escapeHtml(node.statn_nm)}"
+               transform="translate(${pos.x}, ${pos.y})">
+              <circle class="station-halo" cx="0" cy="0" r="22" fill="${badgeColor}" opacity="0.28"/>
+              <circle class="station-ring" cx="0" cy="0" r="12" fill="#ffffff" stroke="#1e293b" stroke-width="3.5"/>
+              <circle cx="0" cy="0" r="6" fill="${badgeColor}"/>
+            </g>
+          `;
+        })
+        .join("");
+    }
+
+    document.querySelectorAll("#map-stations-layer .station-node, #map-station-dots-layer .station-node").forEach((el) => {
       const pick = () => {
         const st = el.getAttribute("data-station");
         if (st) selectStation(st);
@@ -263,24 +281,45 @@
     };
   }
 
+  // y of the drawn track (the first path in the map) at a given x; the path runs right -> left
+  function trackYAt(x) {
+    const path = document.querySelector("#seoul-comic-map path");
+    if (!path || !path.getTotalLength) return interpolateTrackPoint(0).y;
+    let lo = 0;
+    let hi = path.getTotalLength();
+    for (let i = 0; i < 30; i++) {
+      const mid = (lo + hi) / 2;
+      if (path.getPointAtLength(mid).x > x) lo = mid;
+      else hi = mid;
+    }
+    return path.getPointAtLength(lo).y;
+  }
+
   function renderActiveTrains(trains) {
     const layer = $("#map-trains-layer");
     if (!layer) return;
 
-    // Bounded overlap avoidance using vertical stacking (never loops infinitely)
-    const usedSlots = [];
-    layer.innerHTML = trains
+    // 46x16 markers (direction + train number) in the gap between the passenger (shoulders end
+    // 28 px above the track) and the nameplate (starts 26 px below): 상행 above the track, 하행
+    // below, following the drawn track curve. Trains close together stay in one row: the one
+    // farther from its next station slides back (against its travel direction) just enough
+    // to clear the one ahead, so neither drops onto the nameplate.
+    const GAP = 48;
+    const placed = [];
+    const ordered = [...trains].sort((a, b) => (a.barvl_dt ?? 0) - (b.barvl_dt ?? 0));
+    layer.innerHTML = ordered
       .map((tr) => {
-        const prog = tr.progress_index;
         const isUp = tr.updn_line === "상행";
-        const overlapCount = usedSlots.filter(
-          (s) => s.isUp === isUp && Math.abs(s.prog - prog) < 0.35
-        ).length;
-        usedSlots.push({ prog, isUp });
-
-        const pt = interpolateTrackPoint(prog);
-        const stackStep = overlapCount * 24;
-        const yOffset = isUp ? -(16 + stackStep) : 16 + stackStep;
+        const back = isUp ? -1 : 1; // 상행 runs left -> right, 하행 right -> left
+        let x = interpolateTrackPoint(tr.progress_index).x;
+        for (let i = 0; i < trains.length; i++) {
+          const hit = placed.find((p) => p.isUp === isUp && Math.abs(p.x - x) < GAP);
+          if (!hit) break;
+          x = hit.x + back * GAP;
+        }
+        placed.push({ isUp, x });
+        const pt = { x, y: trackYAt(x) };
+        const yOffset = (isUp ? -1 : 1) * 21;
         const fill = COLOR_HEX[tr.status_color] || "#0052a4";
         const arrow = isUp ? "▶" : "◀";
         const delayTxt =
@@ -292,9 +331,8 @@
         return `
           <g class="train-marker" transform="translate(${pt.x.toFixed(1)}, ${(pt.y + yOffset).toFixed(1)})">
             <title>${escapeHtml(tooltip)}</title>
-            <rect x="-32" y="-11" width="64" height="22" rx="7" fill="${fill}" stroke="#1e293b" stroke-width="2"/>
-            <rect x="-28" y="-7" width="12" height="8" rx="2" fill="#e0f2fe" stroke="#1e293b" stroke-width="1"/>
-            <text x="5" y="3.5" text-anchor="middle" class="train-label">${arrow}#${escapeHtml(tr.btrain_no)}</text>
+            <rect x="-23" y="-8" width="46" height="16" rx="5" fill="${fill}" stroke="#1e293b" stroke-width="1.8"/>
+            <text x="0" y="3.5" text-anchor="middle" class="train-label">${arrow}${escapeHtml(tr.btrain_no)}</text>
           </g>
         `;
       })
@@ -386,7 +424,8 @@
   }
 
   function renderStats(stats) {
-    $("#batch-updated-at").textContent = `마지막 배치: ${formatTime(stats.generated_at)}`;
+    const dayText = stats.service_date ? `운행일 ${stats.service_date} · ` : "";
+    $("#batch-updated-at").textContent = `${dayText}마지막 배치: ${formatTime(stats.generated_at)}`;
     const grid = $("#stats-grid");
     grid.innerHTML = (stats.items || [])
       .map((item) => {
@@ -529,7 +568,8 @@
     });
   }
 
-  // SERVING_READ_ONLY (클러스터 모드): 수집·집계는 Spark가 담당하므로 수동 버튼을 잠근다
+  // SERVING_READ_ONLY (클러스터 모드): 수집·집계는 Spark가 담당하므로(FastAPI는 409) 수동 버튼을
+  // 숨긴다. 로컬 목 모드에서는 버튼을 그대로 쓴다.
   async function applyServingMode() {
     try {
       const health = await fetchJson("/api/health");
@@ -538,7 +578,7 @@
         const btn = $(id);
         btn.disabled = true;
         btn.dataset.readOnly = "true";
-        btn.title = "클러스터 모드: Spark 스트리밍/배치가 자동으로 수집·집계합니다";
+        btn.hidden = true;
       }
     } catch (err) {
       console.error("Health check failed:", err);

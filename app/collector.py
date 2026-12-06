@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from app.config import TARGET_STATIONS, settings
-from app.delay_engine import evaluate_arrival_record
+from app.delay_engine import ArrivalMemo, evaluate_arrival_record
 from app.mock_seoul import build_mock_seoul_arrival_response
 from app.schemas import CollectResponse, RealtimeArrivalItem
 from app.storage import StorageBackend
@@ -40,6 +40,10 @@ async def fetch_station_raw(
     return build_mock_seoul_arrival_response(station_name, timetable, now=now)
 
 
+# First "도착" time per train and station, kept across collections (process lifetime)
+ARRIVALS = ArrivalMemo()
+
+
 async def collect_once(
     storage: StorageBackend,
     timetable: TimetableStore,
@@ -59,6 +63,7 @@ async def collect_once(
     all_items: list[RealtimeArrivalItem] = []
     stations_collected: list[str] = []
 
+    ARRIVALS.prune(now)
     for station in TARGET_STATIONS:
         payload = await fetch_station_raw(station.statn_nm, timetable, now=now)
         raw_by_station[station.statn_nm] = payload
@@ -69,7 +74,7 @@ async def collect_once(
             # Filter to Line 1 (1001) only
             if str(raw_rec.get("subwayId", "")) != station.subway_id:
                 continue
-            item = evaluate_arrival_record(raw_rec, timetable, now=now)
+            item = evaluate_arrival_record(raw_rec, timetable, now=now, memo=ARRIVALS)
             all_items.append(item)
 
     # 1. Raw landing file (HDFS/Spark Streaming compatible)
