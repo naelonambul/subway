@@ -18,7 +18,7 @@ os.environ.setdefault("AUTO_COLLECT_INTERVAL_SEC", "0")
 
 import delay_rules  # noqa: E402
 from app import delay_engine  # noqa: E402
-from app.main import station_face_summary  # noqa: E402
+from app.main import station_face_summary, stopping_items  # noqa: E402
 from app.timetable import TimetableStore  # noqa: E402
 
 KST = ZoneInfo("Asia/Seoul")
@@ -105,6 +105,22 @@ class StationFaceTest(unittest.TestCase):
 
     def test_no_valid_train_is_unknown(self) -> None:
         self.assertEqual(station_face_summary([])["worst_status"], "UNKNOWN")
+
+
+class StoppingItemsTest(unittest.TestCase):
+    def test_gwangmyeong_trains_are_dropped_at_seoksu_only(self) -> None:
+        # 2026-12-06 19:22: the API listed 7031 광명행 in 석수 하행
+        stations = {
+            "석수": [
+                {"btrain_no": "7031", "updn_line": "하행", "bstatn_nm": "광명"},
+                {"btrain_no": "0695", "updn_line": "하행", "bstatn_nm": "천안"},
+                {"btrain_no": "0472", "updn_line": "상행", "bstatn_nm": "광운대"},
+            ],
+            "금천구청": [{"btrain_no": "7031", "updn_line": "하행", "bstatn_nm": "광명"}],
+        }
+        self.assertEqual([r["btrain_no"] for r in stopping_items(stations, "석수")], ["0695", "0472"])
+        self.assertEqual([r["btrain_no"] for r in stopping_items(stations, "금천구청")], ["7031"])
+        self.assertEqual(stopping_items(stations, "독산"), [])
 
 
 if __name__ == "__main__":

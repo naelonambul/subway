@@ -97,6 +97,20 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 KST = ZoneInfo("Asia/Seoul")
 
 
+# Trains the API lists at a station they never stop at: 광명 shuttles leave the line at 금천구청,
+# yet the API lists them in 석수 하행 (no timetable match there, so they showed as 확인 불가)
+NOT_STOPPING: dict[tuple[str, str], set[str]] = {("석수", "하행"): {"광명"}}
+
+
+def stopping_items(stations: dict[str, list[dict[str, Any]]], station: str) -> list[dict[str, Any]]:
+    """Snapshot rows of `station`, without trains that do not stop there."""
+    return [
+        row
+        for row in stations.get(station, [])
+        if row.get("bstatn_nm") not in NOT_STOPPING.get((station, row.get("updn_line", "")), ())
+    ]
+
+
 def station_face_summary(valid_secs: list[int]) -> dict[str, Any]:
     """Delay fields of a map node. The face (worst_* and anger_score) follows the median train:
     with 5-8 trains listed per station, one very late train moved the max and the mean too much."""
@@ -160,7 +174,8 @@ async def get_map_overview() -> MapOverviewResponse:
         else:
             snapshot = {}
 
-    stations_data: dict[str, list[dict[str, Any]]] = snapshot.get("stations", {})
+    raw_stations: dict[str, list[dict[str, Any]]] = snapshot.get("stations", {})
+    stations_data = {st: stopping_items(raw_stations, st) for st in raw_stations}
     nodes: list[StationMapNode] = []
 
     for station in TARGET_STATIONS:
@@ -292,7 +307,7 @@ async def get_realtime(
         else:
             snapshot = {}
 
-    raw_items: list[dict[str, Any]] = snapshot.get("stations", {}).get(station, [])
+    raw_items = stopping_items(snapshot.get("stations", {}), station)
     items = [RealtimeArrivalItem(**row) for row in raw_items]
 
     if direction.upper() != "ALL":
