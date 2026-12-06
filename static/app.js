@@ -190,12 +190,6 @@
           aria-label="${escapeHtml(node.statn_nm)}역 ${escapeHtml(node.worst_status_label)} ${delayText}${maxText}"
         >
           <title>${escapeHtml(node.statn_nm)}역 연착 중앙값 ${delayText.replace("중앙값 ", "")}${maxText}</title>
-          <!-- Selection halo -->
-          <circle class="station-halo" cx="0" cy="0" r="22" fill="${badgeColor}" opacity="0.28"/>
-
-          <!-- Track station dot -->
-          <circle class="station-ring" cx="0" cy="0" r="12" fill="#ffffff" stroke="#1e293b" stroke-width="3.5"/>
-          <circle cx="0" cy="0" r="6" fill="${badgeColor}"/>
 
           <!-- Speech Bubble -->
           <g transform="translate(0, -108)" filter="url(#comic-shadow)">
@@ -230,7 +224,27 @@
 
     layer.innerHTML = nodesHtml.join("");
 
-    layer.querySelectorAll(".station-node").forEach((el) => {
+    // Selection halo + station dot on the track, in a layer below the trains
+    const dotsLayer = $("#map-station-dots-layer");
+    if (dotsLayer) {
+      dotsLayer.innerHTML = (mapResp.stations || [])
+        .map((node) => {
+          const pos = STATION_COORDS[node.statn_nm] || { x: 480, y: 200 };
+          const isSelected = node.statn_nm === state.selectedStation;
+          const badgeColor = COLOR_HEX[node.worst_status_color] || COLOR_HEX.gray;
+          return `
+            <g class="station-node ${isSelected ? "selected" : ""}" data-station="${escapeHtml(node.statn_nm)}"
+               transform="translate(${pos.x}, ${pos.y})">
+              <circle class="station-halo" cx="0" cy="0" r="22" fill="${badgeColor}" opacity="0.28"/>
+              <circle class="station-ring" cx="0" cy="0" r="12" fill="#ffffff" stroke="#1e293b" stroke-width="3.5"/>
+              <circle cx="0" cy="0" r="6" fill="${badgeColor}"/>
+            </g>
+          `;
+        })
+        .join("");
+    }
+
+    document.querySelectorAll("#map-stations-layer .station-node, #map-station-dots-layer .station-node").forEach((el) => {
       const pick = () => {
         const st = el.getAttribute("data-station");
         if (st) selectStation(st);
@@ -267,27 +281,45 @@
     };
   }
 
+  // y of the drawn track (the first path in the map) at a given x; the path runs right -> left
+  function trackYAt(x) {
+    const path = document.querySelector("#seoul-comic-map path");
+    if (!path || !path.getTotalLength) return interpolateTrackPoint(0).y;
+    let lo = 0;
+    let hi = path.getTotalLength();
+    for (let i = 0; i < 30; i++) {
+      const mid = (lo + hi) / 2;
+      if (path.getPointAtLength(mid).x > x) lo = mid;
+      else hi = mid;
+    }
+    return path.getPointAtLength(lo).y;
+  }
+
   function renderActiveTrains(trains) {
     const layer = $("#map-trains-layer");
     if (!layer) return;
 
     // 46x16 markers (direction + train number) in the gap between the passenger (shoulders end
     // 28 px above the track) and the nameplate (starts 26 px below): 상행 above the track, 하행
-    // below. At a station they touch the passenger or the nameplate by about 3 px at most.
-    // Trains close together first take a second row 17 px further out (over the passenger or
-    // nameplate a little), then shift half a marker sideways, so they stay near their station.
-    const SLOTS = [[0, 0], [0, 1], [26, 0], [-26, 0], [26, 1], [-26, 1]];
+    // below, following the drawn track curve. Trains close together stay in one row: the one
+    // farther from its next station slides back (against its travel direction) just enough
+    // to clear the one ahead, so neither drops onto the nameplate.
+    const GAP = 48;
     const placed = [];
-    layer.innerHTML = trains
+    const ordered = [...trains].sort((a, b) => (a.barvl_dt ?? 0) - (b.barvl_dt ?? 0));
+    layer.innerHTML = ordered
       .map((tr) => {
-        const prog = tr.progress_index;
         const isUp = tr.updn_line === "상행";
-        const pt = interpolateTrackPoint(prog);
-        const clash = ([dx, row]) =>
-          placed.some((p) => p.isUp === isUp && p.row === row && Math.abs(p.x - (pt.x + dx)) < 48);
-        const [dx, row] = SLOTS.find((s) => !clash(s)) || SLOTS[0];
-        placed.push({ isUp, row, x: pt.x + dx });
-        const yOffset = (isUp ? -1 : 1) * (21 + row * 17);
+        const back = isUp ? -1 : 1; // 상행 runs left -> right, 하행 right -> left
+        let x = interpolateTrackPoint(tr.progress_index).x;
+        for (let i = 0; i < trains.length; i++) {
+          const hit = placed.find((p) => p.isUp === isUp && Math.abs(p.x - x) < GAP);
+          if (!hit) break;
+          x = hit.x + back * GAP;
+        }
+        placed.push({ isUp, x });
+        const pt = { x, y: trackYAt(x) };
+        const yOffset = (isUp ? -1 : 1) * 21;
         const fill = COLOR_HEX[tr.status_color] || "#0052a4";
         const arrow = isUp ? "▶" : "◀";
         const delayTxt =
@@ -297,7 +329,7 @@
         const tooltip = `#${tr.btrain_no} ${tr.bstatn_nm}행 (${tr.updn_line}) · ${tr.next_station}역 ${Math.round(tr.barvl_dt / 60)}분 전 · 예상연착 ${delayTxt}`;
 
         return `
-          <g class="train-marker" transform="translate(${(pt.x + dx).toFixed(1)}, ${(pt.y + yOffset).toFixed(1)})">
+          <g class="train-marker" transform="translate(${pt.x.toFixed(1)}, ${(pt.y + yOffset).toFixed(1)})">
             <title>${escapeHtml(tooltip)}</title>
             <rect x="-23" y="-8" width="46" height="16" rx="5" fill="${fill}" stroke="#1e293b" stroke-width="1.8"/>
             <text x="0" y="3.5" text-anchor="middle" class="train-label">${arrow}${escapeHtml(tr.btrain_no)}</text>

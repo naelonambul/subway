@@ -100,9 +100,11 @@
           <text x="1040" y="176" text-anchor="end" class="map-dir-label">▲ 서울역 방면</text>
           <text x="20" y="242" class="map-dir-label">▼ 수원 방면</text>
 
-          <!-- Dynamic station comic nodes & live moving trains injected by JS -->
-          <g id="map-stations-layer"></g>
+          <!-- Injected by JS, bottom to top: station dots on the track, live trains, then passengers,
+               bubbles and nameplates (so characters sit on top of trains, and trains on top of the dots) -->
+          <g id="map-station-dots-layer"></g>
           <g id="map-trains-layer"></g>
+          <g id="map-stations-layer"></g>
         </svg>
       </div>
 
